@@ -172,7 +172,8 @@ function Get-Canon($v) {
 }
 
 # The facts as Windows gives them: a PCI device's instance id, and the card's Location path in Device Manager (the
-# port's ACPI names, then one PCI part per level down to the GPU; "none": the port is a PCI part too)
+# port's ACPI names, then one PCI part per level down to the GPU; ROOT#PCI(DDFF): the port is that PCI part below the
+# root port ROOT; "none": the port and the root port above it are PCI parts)
 function Get-InstanceId([string]$pci) {
     $p = $pci.Split(':')
     return "PCI\VEN_$($p[0].ToUpperInvariant())&DEV_$($p[1].ToUpperInvariant())&SUBSYS_00000000&REV_00\4&0&0&0008"
@@ -180,8 +181,13 @@ function Get-InstanceId([string]$pci) {
 function Get-LocationPath([string]$port, [long]$levels) {
     $parts = @()
     $pci = $levels
-    if ($port -eq 'none') { $parts = @('ACPI(_SB_)', 'ACPI(PC00)'); $pci = $levels + 1 }
-    else { foreach ($s in $port.TrimStart('\').Split('.')) { $parts += "ACPI($($s.PadRight(4, '_')))" } }
+    if ($port -eq 'none') { $parts = @('ACPI(_SB_)', 'ACPI(PC00)'); $pci = $levels + 2 }
+    else {
+        $names = $port; $extra = @()
+        if ($port.Contains('#')) { $names = $port.Substring(0, $port.IndexOf('#')); $extra = @($port.Substring($port.IndexOf('#') + 1)) }
+        foreach ($s in $names.TrimStart('\').Split('.')) { $parts += "ACPI($($s.PadRight(4, '_')))" }
+        $parts += $extra
+    }
     for ($i = 0; $i -lt $pci; $i++) { $parts += 'PCI(0000)' }
     return $parts -join '#'
 }
@@ -314,7 +320,9 @@ try {
     # which CPUs need HybridPM.kext, which PCI devices are cards
     $bad = 0
     foreach ($c in $vt['cpus']) {
-        if ([IntelXeEfi.EfiFolder]::HybridCpu($rules, $c['cpu']) -ne [bool]$c['hybridpm']) { $bad++; Write-Host "      '$($c['cpu'])': the vectors say $($c['hybridpm'])" }
+        $model = 0
+        if ($null -ne (Key $c 'model')) { $model = [int]$c['model'] }   # the CPU's own model where the tool reads one
+        if ([IntelXeEfi.EfiFolder]::HybridCpu($rules, $c['cpu'], $model) -ne [bool]$c['hybridpm']) { $bad++; Write-Host "      '$($c['cpu'])' (model $model): the vectors say $($c['hybridpm'])" }
     }
     Check ($bad -eq 0) "the $(Count $vt['cpus']) CPU names: HybridPM.kext for the ones the vectors say"
     $bad = 0

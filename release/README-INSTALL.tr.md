@@ -1,4 +1,4 @@
-# intel-gpu-macos-driver 0.1.7: macOS 26 Tahoe için kurulum (Intel Arc B580 / B570)
+# intel-gpu-macos-driver 0.1.8: macOS 26 Tahoe için kurulum (Intel Arc B580 / B570)
 
 [English](README-INSTALL.md)
 
@@ -15,7 +15,7 @@ Her şey yolunda giderse şunları elde edersiniz:
 - DisplayPort'a bağlı tek monitör, VRR, uyku ve uyanma da çalışır.
 
 İsteğe bağlı olanlar: Minecraft Java gibi LWJGL oyunları için Mesa'nın zink'i üzerinden OpenGL (`-zink-gl.zip`,
-aşağıda "İsteğe bağlı: zink ile OpenGL"). 12.-14. nesil hibrit Intel işlemciler için: `HybridPM.kext` (aşağıda).
+aşağıda "İsteğe bağlı: zink ile OpenGL"). 12.-14. nesil hibrit Intel işlemciler ve Core Ultra 200S/200V için: `HybridPM.kext` (aşağıda).
 
 Bilinen sorunlar:
 
@@ -31,21 +31,22 @@ Bu sürücünün eski bir sürümünü kullanıyorsanız doğrudan [Yükseltme](
 
 ## Gerekenler
 
-- OpenCore ile macOS açabilen bir bilgisayar (Intel işlemci, x86_64).
+- OpenCore ile macOS açabilen bir bilgisayar (x86_64). Intel işlemciyle denendi; bir kullanıcının bildirdiğine göre
+  AMD Ryzen'de de çalışıyor ([AMD işlemciler](#amd-işlemciler-ve-sanal-makineler)).
 - İçinde bir Arc B580, B570, Pro B60 ya da Pro B50. Dahili GPU gerekmez.
 - **Kartın DisplayPort çıkışına bağlı tek monitör**.
 - USB belleği hazırlamak ve EFI'yi düzenlemek için Windows, Linux ya da macOS çalışan herhangi bir bilgisayar. Mac şart
   değil.
-- [Sürüm sayfasından](https://github.com/yusufklncc/intel-gpu-macos-driver/releases/tag/v0.1.7) şu dosyalar:
+- [Sürüm sayfasından](https://github.com/yusufklncc/intel-gpu-macos-driver/releases/tag/v0.1.8) şu dosyalar:
 
   | Dosya | İçinde ne var | Nerede açılır |
   |---|---|---|
-  | `intel-gpu-macos-driver-0.1.7-efi.zip` | OpenCore parçaları: `IntelXe.kext`, `SSDT-ARCOFF.aml` ve kaynağı, `HybridPM.kext` (isteğe bağlı, [hibrit Intel işlemciler](#hibrit-intel-işlemciler-12-14-nesil-hybridpmkext)); Windows'ta 2. ve 4. aşamaları yapan betik `IntelXe-EFI.ps1` | herhangi bir sistemde |
-  | `IntelXeManager-0.1.7-win-x64.zip` | Windows için IntelXe Manager: 2. ve 4. aşamalar düğmelerle, bilgisayarın denetimi ve tanılama raporu ([aşağıda](#windowsta-windows-için-intelxe-manager)); `-efi.zip`'i kullanır | Windows 10 ya da 11 (x64) |
-  | `IntelXe-Manager-0.1.7.zip` | IntelXe Manager uygulaması: 3. ve 4. aşamalar (ve sonraki güncellemeler) Terminal yerine düğmelerle; bir sonraki satırdaki dosyayı kendisi indirir | bilgisayardaki macOS'ta |
-  | `intel-gpu-macos-driver-0.1.7-tahoe.zip` | geri kalan her şey, `install.sh` ve `efi.sh` dahil | **bilgisayardaki macOS'ta** (3. aşama) |
-  | `intel-gpu-macos-driver-0.1.7-zink-gl.zip` | isteğe bağlı: LWJGL oyunları için zink üzerinden OpenGL | bilgisayardaki macOS'ta, 4. aşamadan sonra |
-  | `intel-gpu-macos-driver-0.1.7-vulkan.zip` | isteğe bağlı, deneysel (sürümde varsa): Wine oyunları için Vulkan (DXVK, vkd3d-proton) | bilgisayardaki macOS'ta, 4. aşamadan sonra |
+  | `intel-gpu-macos-driver-0.1.8-efi.zip` | OpenCore parçaları: `IntelXe.kext`, `SSDT-ARCOFF.aml` ve kaynağı, `HybridPM.kext` (isteğe bağlı, [hibrit Intel işlemciler](#hibrit-intel-işlemciler-12-14-nesil-core-ultra-200s-ve-200v-hybridpmkext)); Windows'ta 2. ve 4. aşamaları yapan betik `IntelXe-EFI.ps1` | herhangi bir sistemde |
+  | `IntelXeManager-0.1.8-win-x64.zip` | Windows için IntelXe Manager: 2. ve 4. aşamalar düğmelerle, bilgisayarın denetimi ve tanılama raporu ([aşağıda](#windowsta-windows-için-intelxe-manager)); `-efi.zip`'i kullanır | Windows 10 ya da 11 (x64) |
+  | `IntelXe-Manager-0.1.8.zip` | IntelXe Manager uygulaması: 3. ve 4. aşamalar (ve sonraki güncellemeler) Terminal yerine düğmelerle; bir sonraki satırdaki dosyayı kendisi indirir | bilgisayardaki macOS'ta |
+  | `intel-gpu-macos-driver-0.1.8-tahoe.zip` | geri kalan her şey, `install.sh` ve `efi.sh` dahil | **bilgisayardaki macOS'ta** (3. aşama) |
+  | `intel-gpu-macos-driver-0.1.8-zink-gl.zip` | isteğe bağlı: LWJGL oyunları için zink üzerinden OpenGL | bilgisayardaki macOS'ta, 4. aşamadan sonra |
+  | `intel-gpu-macos-driver-0.1.8-vulkan.zip` | isteğe bağlı, deneysel (sürümde varsa): Wine oyunları için Vulkan (DXVK, vkd3d-proton) | bilgisayardaki macOS'ta, 4. aşamadan sonra |
 
   macOS dosyalarını yalnızca macOS'ta açın. Windows ve çoğu Linux arşiv aracı, çalıştırma izinlerini ve kurulum betiğinin
   denetlediği kod imzalarını korumaz.
@@ -73,28 +74,29 @@ Bu sürücünün eski bir sürümünü kullanıyorsanız doğrudan [Yükseltme](
 **Arka plan.** Bu tablo kartı, kurulum ekranını gösteren genel ekran sürücüsünden gizler. 3. aşamada sürücünün kendi
 ekran kext'i kurulana kadar da o sürücünün yerini tutacak bir şey yoktur.
 
-**Ne kadar denendi:** Test makinesinde macOS yalnızca B580 takılıyken kuruldu. B570, Pro B60 (8086:e211) ve Pro B50
-(8086:e212) destekleniyor ama bizim tarafımızdan denenmedi; nasıl çalıştığını lütfen bildirin. Test makinesi her
+**Ne kadar denendi:** Test makinesinde macOS yalnızca B580 takılıyken kuruldu. B570, bir kullanıcının bildirdiğine
+göre çalışıyor (#1, Ryzen 5 5600 + B550), bizim tarafımızdan denenmedi. Pro B60 (8086:e211) ve Pro B50 (8086:e212)
+destekleniyor ama denenmedi; nasıl çalıştığını lütfen bildirin. Test makinesi her
 aşamanın sonundaki durumda çalıştı. Ama dört aşama temiz bir kurulumda baştan sona hiç uygulanmadı. Takıldığınız yeri
 bildirirseniz rehberi düzeltiriz.
 
 ## Windows'ta: Windows için IntelXe Manager
 
 2. ve 4. aşamalar EFI'yi değiştirir. Bunları Windows'tan, aynı bilgisayarda ya da başka bir bilgisayarda yapabilirsiniz.
-Orada önerilen yol **Windows için IntelXe Manager** (`IntelXeManager-0.1.7-win-x64.zip`). `-efi.zip`'teki
+Orada önerilen yol **Windows için IntelXe Manager** (`IntelXeManager-0.1.8-win-x64.zip`). `-efi.zip`'teki
 `IntelXe-EFI.ps1` aynı değişiklikleri bir betikle ya da komut satırından yapar.
 
-1. Sürüm sayfasından `IntelXeManager-0.1.7-win-x64.zip` ve `intel-gpu-macos-driver-0.1.7-efi.zip` dosyalarını indirin.
+1. Sürüm sayfasından `IntelXeManager-0.1.8-win-x64.zip` ve `intel-gpu-macos-driver-0.1.8-efi.zip` dosyalarını indirin.
 2. Uygulamanın zip'ini açmadan önce denetleyin. PowerShell'de, indirme klasöründe:
 
    ```powershell
-   Get-FileHash .\IntelXeManager-0.1.7-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\IntelXeManager-0.1.8-win-x64.zip -Algorithm SHA256
    ```
 
-   SHA-256'sı, sürüm sayfasındaki `intel-gpu-macos-driver-0.1.7.sha256` listesinde bu dosya için yazan değerle aynı
+   SHA-256'sı, sürüm sayfasındaki `intel-gpu-macos-driver-0.1.8.sha256` listesinde bu dosya için yazan değerle aynı
    olmalı.
 3. İki zip'i de aynı klasöre çıkarın (sağ tık > Tümünü Ayıkla).
-4. `IntelXeManager-0.1.7-win-x64` içindeki `IntelXeManager.exe`'yi başlatın. "Windows bilgisayarınızı korudu" mu
+4. `IntelXeManager-0.1.8-win-x64` içindeki `IntelXeManager.exe`'yi başlatın. "Windows bilgisayarınızı korudu" mu
    çıktı? *Ek bilgi* > *Yine de çalıştır*'a basın (nedeni aşağıda).
 
 Sonra 2. ve 4. aşamalar için uygulamanın **EFI** sayfasını kullanın (aşağıda 2. ve 4. aşamalarda, "Windows'ta").
@@ -269,12 +271,12 @@ panik veriyor. OpenCore'un DEBUG derlemesi bu sorunu gizleyecek kadar yavaş.
 Uygulama 3. ve 4. aşamalarda size adım adım yol gösterir. Her değişikliği yapmadan önce size gösterir ve parolanızı
 ister. Arayüz, sistem dilinize göre İngilizce ya da Türkçedir; burada Türkçe arayüzdeki adlar kullanılıyor.
 
-1. `IntelXe-Manager-0.1.7.zip`'i Terminal'den indirin ve Uygulamalar klasörünüze çıkarın:
+1. `IntelXe-Manager-0.1.8.zip`'i Terminal'den indirin ve Uygulamalar klasörünüze çıkarın:
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/IntelXe-Manager-0.1.7.zip
-   mkdir -p ~/Applications && ditto -x -k IntelXe-Manager-0.1.7.zip ~/Applications
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/IntelXe-Manager-0.1.8.zip
+   mkdir -p ~/Applications && ditto -x -k IntelXe-Manager-0.1.8.zip ~/Applications
    open ~/Applications/"IntelXe Manager.app"
    ```
 
@@ -284,7 +286,7 @@ ister. Arayüz, sistem dilinize göre İngilizce ya da Türkçedir; burada Türk
 2. Uygulama ilk açılışta **kurulum yardımcısını** başlatır. Yardımcı sonraki adımlarda sayfa sayfa ilerler.
 3. 2. aşamayı henüz yapmadınız mı? **EFI (OpenCore)** sayfasında "Ayarlar (2. aşama)" altında *Bu ayarları
    değiştir*'e basın. Yeniden başlatıp uygulamayı yeniden açın. Yardımcı kaldığı yerden devam eder.
-4. **Sürücü:** *v0.1.7 sürümünü indir*'e, sonra *Bu paketi kur*'a basın. **Henüz yeniden başlatmayın.**
+4. **Sürücü:** *v0.1.8 sürümünü indir*'e, sonra *Bu paketi kur*'a basın. **Henüz yeniden başlatmayın.**
 5. **EFI (OpenCore):** "IntelXe.kext ve SSDT-ARCOFF (4. aşama)" altında *Bu değişiklikleri yap*'a basın.
 6. Yeniden başlatın, sonra 4. aşamanın sonundaki denetimleri yapın.
 
@@ -299,7 +301,7 @@ Uygulama ayrıca sürücüyü onarır, geri alır, kaldırır ve isteğe bağlı
   biter. İlk adımda Safari'nin ayarını da aynı değişikliğe katabilir (*Safari'yi de GPU için hazırla*).
 - Yardımcıyı kullanmadan aynı adımları uygulamanın sayfalarında elle de yapabilirsiniz.
 - **Genel bakış**, sürücünün gereksinimlerini (macOS, SIP, AMFI boot-arg'ı, kart) ve nelerin kurulu olduğunu gösterir.
-- *v0.1.7 sürümünü indir* macOS'unuza uygun paketi indirir. Sürümün sağlama listesinin projenin anahtarıyla imzalı
+- *v0.1.8 sürümünü indir* macOS'unuza uygun paketi indirir. Sürümün sağlama listesinin projenin anahtarıyla imzalı
   olduğunu denetler ve paketi listeyle karşılaştırır. EFI sayfası da dosyalarını bu paketten alır.
 - Kurulum 2. aşamaya bağlıdır: SIP gevşetilmemişse ve AMFI boot-arg'ı yoksa kurulum başlamaz. OpenCore açıldığı EFI'yi
   kaydetmediyse önce bölümü seçin ya da *Bir EFI klasörü kullan…* ile bir klasör seçin.
@@ -324,9 +326,9 @@ Gerçek bir EFI'de *Geri al* düğmesi ve temiz bir macOS'ta uygulamayla baştan
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-tahoe.zip
-   ditto -x -k intel-gpu-macos-driver-0.1.7-tahoe.zip .
-   cd intel-gpu-macos-driver-0.1.7-tahoe
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-tahoe.zip
+   ditto -x -k intel-gpu-macos-driver-0.1.8-tahoe.zip .
+   cd intel-gpu-macos-driver-0.1.8-tahoe
    ```
 
    Tarayıcıyla mı indirdiniz? Arşivi çift tıklayarak açın, klasörde bir Terminal penceresi açın ve önce
@@ -403,7 +405,7 @@ yeniden başlatma arasında `pending`, sonra `same`.
 
 ## 4. IntelXe.kext ve SSDT-ARCOFF (EFI)
 
-**Sürücü kurulduktan sonra, macOS bir daha açılmadan önce.** Dosyaları `intel-gpu-macos-driver-0.1.7-efi.zip`'ten
+**Sürücü kurulduktan sonra, macOS bir daha açılmadan önce.** Dosyaları `intel-gpu-macos-driver-0.1.8-efi.zip`'ten
 alın. macOS paketinde de `EFI/OC/` altında aynıları var. EFI bölümünü 2. aşamadaki gibi bağlayın. Kurulacak
 bilgisayarın kendisindeyseniz bölüm adını kendinizinkiyle değiştirerek `sudo diskutil mount disk0s1` komutunu
 çalıştırın.
@@ -422,8 +424,11 @@ seçenekleri görmek için yalnızca `./efi.sh` yazın; `--settings-plan` / `--s
 **`efi.sh` neyi değiştirir.** OpenCore'un açıldığı EFI'yi bulur ve EFI klasörünün tamamını yedekler. Sonra dosyaları
 kopyalar ve `config.plist`'teki kayıtlarını etkinleştirir. Kartınızın ACPI yolunu (2. madde) I/O Registry'den okur. Yol
 paketteki tablonunkinden farklıysa `SSDT-ARCOFF.aml`'in bir kopyasına sizin yolunuzu yazıp onu ekler; plan bunu
-"adapted to this card's port" diye belirtir. Böylece sizin düzenleyip derlemeniz gereken bir tablo kalmaz. 12.-14. nesil
-hibrit bir Intel işlemcide `HybridPM.kext`'i de ekler (aşağıda, "Hibrit Intel işlemciler").
+"adapted to this card's port" diye belirtir. Kartın üst portunun ACPI adı yoksa kopya o portu da tanımlar ("adapted (3
+levels)", 2. madde). GPU'nun sanal makinenin kök portunun altında tek başına durduğu bir sanal makinede tabloyu buna
+uyarlar ("adapted (0 levels)" ya da "(1 level)", [sanal makineler](#amd-işlemciler-ve-sanal-makineler)). Böylece sizin
+düzenleyip derlemeniz gereken bir tablo kalmaz. 12.-14. nesil
+hibrit bir Intel işlemcide ya da bir Core Ultra 200S/200V'de `HybridPM.kext`'i de ekler (aşağıda, "Hibrit Intel işlemciler").
 
 **Windows'ta** Windows için IntelXe Manager ya da `-efi.zip`'teki `IntelXe-EFI.ps1` 1. ve 3. maddeleri seçtiğiniz
 EFI'de, yedek alarak ve geri alınabilir biçimde yapar. Bunu macOS'ta `sudo ./install.sh --apply`'dan sonra, macOS
@@ -441,7 +446,7 @@ yeniden açılmadan önce yapın.
 
 **Arka plan.** Windows, ACPI yolunu `efi.sh`'in macOS'ta yaptığı gibi denetleyemez; bu yüzden ikisi de
 `SSDT-ARCOFF.aml`'i yalnızca kart yolunuzu onayladığınızda ekler. Yol paketteki tablonunkinden farklıysa ikisi de
-`efi.sh` gibi tablonun bir kopyasını uyarlar. 12.-14. nesil hibrit bir Intel işlemcide `HybridPM.kext`'i de eklerler.
+`efi.sh` gibi tablonun bir kopyasını uyarlar. 12.-14. nesil hibrit bir Intel işlemcide ya da bir Core Ultra 200S/200V'de `HybridPM.kext`'i de eklerler.
 
 1. `IntelXe.kext`'i `EFI/OC/Kexts/` klasörüne kopyalayın ve `Kernel > Add` altına ekleyin: `BundlePath IntelXe.kext`,
    `ExecutablePath Contents/MacOS/IntelXe`, `PlistPath Contents/Info.plist`, `Enabled true`. Bu, GPU sürücüsünün
@@ -460,8 +465,15 @@ yeniden açılmadan önce yapın.
      yazın. Sonra `iasl SSDT-ARCOFF.dsl` ile derleyin.
    - Derlemek istemiyor musunuz? macOS'ta tabloyu `efi.sh` ya da uygulamanın EFI sayfası uyarlasın (yukarıda). İkisi de
      yol ne uzunlukta olursa olsun bunu yapabilir.
-   - Hiçbir `ACPI(...)` parçası kartın üst portunu adlandırmıyorsa (son `ACPI(...)` parçasından sonra iki değil üç
-     `PCI(...)` geliyorsa) tablonun bir köprü seviyesi daha içermesi gerekir: Konum yolları satırınızla bir issue açın.
+   - **Yalnızca kök portun mu adı var?** AMD anakartlar (örneğin B550) ve başka bazı anakartlar yalnızca kök portu
+     adlandırır: son `ACPI(...)` parçasından sonra iki değil üç `PCI(...)` gelir, örneğin
+     `ACPI(_SB_)#ACPI(PCI0)#ACPI(GPP8)#PCI(0000)#PCI(0100)#PCI(0000)`. Araçlar bunu halleder: `efi.sh`, uygulamanın EFI
+     sayfası, Windows için IntelXe Manager ve `IntelXe-EFI.ps1` kartın üst portunu da tabloda tanımlar, bir seviye daha
+     (`Device (BRG0)`; `_ADR`'si ilk `PCI(...)` parçasından gelir). Plan bunu "adapted (3 levels)" diye belirtir.
+     Windows'ta satırın tamamını yapıştırın ya da `\_SB.PCI0.GPP8#PCI(0000)` yazın. Elle: `SSDT-ARCOFF.dsl`'deki iki
+     yere kök portun yolunu yazın ve `Device (BRG1)`'i `Device (BRG0) { Name (_ADR, Zero) ... }` içine alın
+     (`PCI(0000)` `Zero`, `PCI(0102)` `0x00010002` demektir).
+   - Kök portun da `ACPI(...)` adı yoksa Konum yolları satırınızla bir issue açın.
 3. `.aml` dosyasını `EFI/OC/ACPI/` klasörüne kopyalayın ve `ACPI > Add` altına ekleyin (`Path SSDT-ARCOFF.aml`, `Enabled true`).
 4. Yeniden başlatın ve kontrol edin:
    - Masaüstü artık hızlandırmalı çalışmalı: saydamlık ve bulanıklık, akıcı pencere sürükleme.
@@ -469,6 +481,9 @@ yeniden açılmadan önce yapın.
    - Terminal'de `kmutil showloaded | grep -i intelxe` `IntelXe` ve `IntelXeFB`'yi listeler, `sysctl debug.nmxaccelfb`
      de `1` yazar.
    - IntelXe Manager'ın Genel bakış sayfası sürücünün çalıştığını söylemeli.
+   - Sistem Bilgisi (PCI) GPU'nun bağlantısını Gen1 x1 (2,5 GT/s) gösterir. Bu normaldir: kartın kendi PCIe
+     anahtarının içindeki bağlantıdır. Yuvanın bağlantısı kartın üst portundadır. IntelXe Manager'ın tanılama raporu onu
+     özetinde verir (Rapor sayfası; tam rapor için *Administrator mode*'u açın).
 
    Kurulumdan sonraki ilk girişte masaüstü birkaç saniye daha az akıcıdır: macOS masaüstünün shader'larını bir kez
    derleyip saklar.
@@ -484,21 +499,24 @@ yeniden açılmadan önce yapın.
   `acpica-tools` (ya da `iasl`) paketi, macOS'ta `brew install acpica` ya da
   [MaciASL](https://github.com/acidanthera/MaciASL/releases)'in içindeki `iasl`.
 
-## Hibrit Intel işlemciler (12.-14. nesil): HybridPM.kext
+## Hibrit Intel işlemciler (12.-14. nesil, Core Ultra 200S ve 200V): HybridPM.kext
 
 Bu işlemcilerde macOS'un güç yönetimi çekirdekleri frenliyor, bu yüzden GPU da yavaş görünüyor. `HybridPM.kext` bunu
 düzeltiyor. HybridPM GPU sürücüsünden ayrıdır ve isteğe bağlıdır. `-efi.zip`'te ve macOS paketinin `EFI/OC/Kexts/`
 klasöründe bulunur.
 
 **Hangi işlemciler:** P ve E çekirdekli 12., 13. ve 14. nesil Core i3/i5/i7/i9 (Alder Lake ve Raptor Lake, masaüstü ve dizüstü;
-örneğin i5-12600K, i5-13400F, i7-14700K, i7-13620H) ve Core Ultra 200S masaüstü işlemciler (Arrow Lake, örneğin Core Ultra 7
-265K). HybridPM öteki Core Ultra'lara, E çekirdeği olmayan
+örneğin i5-12600K, i5-13400F, i7-14700K, i7-13620H), Core Ultra 200S masaüstü işlemciler (Arrow Lake, örneğin Core Ultra 7
+265K, 245KF, 285) ve Core Ultra 200V dizüstü işlemciler (Lunar Lake, örneğin Core Ultra 5 228V; bir katkıcı denedi).
+HybridPM öteki Core Ultra'lara (Series 1, 200H/200U, Series 3), E çekirdeği olmayan
 işlemcilere ve daha eski işlemcilere dokunmaz (yalnızca nedenini günlüğe yazar). Model listesi depodaki
 `kernel/HybridPM/README.md` dosyasında.
 
 **Kurulacak bilgisayarın kendisinde 4. aşama HybridPM'i sizin yerinize ekler:** `efi.sh --plan` / `sudo ./efi.sh --apply`
-ve uygulamanın EFI sayfası, işlemcinin adı bunlardan biriyse `HybridPM.kext`'i `IntelXe.kext` ile birlikte kopyalar.
-İşlemcinin adına baktıkları için bir Core Ultra'da HybridPM'i henüz eklemezler: Arrow Lake'te elle ekleyin.
+ve uygulamanın EFI sayfası, bu işlemcilerde `HybridPM.kext`'i `IntelXe.kext` ile birlikte kopyalar. İşlemcinin gerçek
+modelini okuyabildikleri yerde ona bakarlar (Windows'ta; macOS'ta OpenCore'un `Cpuid1Data`'sı onu değiştirmiyorsa),
+yoksa adına: E çekirdekli i3/i5/i7/i9 12xxx-14xxx, K, KF, F, T harfli ya da harfsiz Core Ultra 2xx (200S) ve
+2xxV (200V).
 
 **Elle:**
 
@@ -543,6 +561,59 @@ denetleyin.
 kadar `sudo sysctl debug.hybridpm.hwp=0 debug.hybridpm.autonomous=0 debug.hybridpm.epp=-1 debug.hybridpm.eet_off=0`
 macOS'un kendi ayarlarını geri getirir.
 
+## AMD işlemciler ve sanal makineler
+
+**AMD işlemciler.** Sürücü işlemcinin üreticisine bağlı değil. Bir kullanıcı onu bir B570 ile Ryzen 5 5600 ve B550
+anakartta çalıştırıyor ([#1](https://github.com/yusufklncc/intel-gpu-macos-driver/issues/1)): macOS 26.7.3, SMBIOS
+MacPro7,1, EFI'nin geri kalanı her AMD hackintosh'taki gibi (AMD Vanilla çekirdek yamaları, Dortania'nın AMD
+ayarları). Bu anakartlarda yalnızca yuvanın kök portunun ACPI adı var; araçlar bunu karşılıyor (4. aşama, 2. adım:
+"adapted (3 levels)"). Windows için IntelXe Manager henüz AMD EFI'si oluşturmuyor: EFI'yi OpCore Simplify ya da
+Dortania rehberiyle hazırlayın, sonra 2. ve 4. aşamaları araçlarla her zamanki gibi yapın. HybridPM.kext yalnızca
+hibrit Intel işlemciler içindir.
+
+**Sanal makineler: macOS'a aktarılan bir kart.** Proje bunu denemedi; denerseniz lütfen bildirin. Sürücünün
+gerektirdikleri ve bir sanal makinenin bunları nasıl verebileceği, OVMF'li QEMU/KVM için (örneğin Proxmox VE):
+
+- **Ana makinenin işlemcisi önemli değil.** macOS, sanal makinenin verdiği işlemci modelini görür (örneğin
+  `Haswell-noTSX`), ana makineninkini değil. Kext'ler ve Metal sürücüsü, macOS 26'nın çalıştığı her işlemcide olandan
+  fazlasını istemez. AMD bir ana makine sorun değil.
+- **Kartın firmware'i monitörünü yakmalı.** IntelXeFB, kartın kendi UEFI firmware'inin (option ROM'undaki GOP)
+  açılışta kartın DisplayPort'unda kurduğu görüntüyü devralır. Sıfırdan bir mod kurmaz: o görüntü yoksa kartta ekran da,
+  hızlandırılmış masaüstü de olmaz. Sanal makinede: OVMF (UEFI), kart PCIe olarak (Proxmox: `pcie=1`) ROM'uyla
+  birlikte aktarılmış (`rombar=1`, varsayılan; ya da kartın ROM dökümüyle `romfile=`), monitör kartın DisplayPort'unda
+  ve sanal makinenin kendi sanal ekranı kapalı (Proxmox: `vga: none`); böylece OpenCore ve macOS kartta açılır. Önce
+  bunu denetleyin: OpenCore'un seçim ekranı o monitörde görünmeli.
+- **BAR2: en çok 1 GB.** macOS bir kartın bellek BAR'ının en çok 1 GB'ını eşler (2. aşama, `ResizeAppleGpuBars`).
+  Sanal makine, ana makinenin karta verdiği BAR boyutunu alır ve kartın sanal makinedeki kopyası yalnızca bu tek
+  boyutu sunar; bu yüzden sanal makinenin OpenCore'undaki `ResizeAppleGpuBars` bir şey değiştirmez. Ana makinenin
+  firmware'inde Resizable BAR açıksa BAR2 bütün VRAM'dir (Pro B50'de 16 GB). Sanal makine başlamadan önce ana makinede
+  1 GB yapın. Linux'ta: `echo 10 > /sys/bus/pci/devices/0000:BB:DD.F/resource2_resize` (10, 1 GB demek); o anda GPU'ya
+  bağlı bir sürücü olmamalı; ardından onu yeniden `vfio-pci`'ye bağlayın. Bir Proxmox hookscript'i bunu `pre-start`'ta
+  yapabilir. Resizable BAR'ı ana makinenin firmware'inde kapatmak 256 MB verir: çalışır, ama masaüstü tek başına
+  bunun çoğunu doldurur.
+- **Sanal makinenin yerleşimi için SSDT-ARCOFF.** Bir bilgisayarda tablo, kartın kendi PCIe anahtarını adlandırır.
+  Sanal makinede GPU, sanal makinenin kök portunun altında tek başına durur; anahtar ana makinede kalır. `efi.sh`'ı ya
+  da IntelXe Manager uygulamasının EFI sayfasını sanal makinenin içinde çalıştırın: bunu görüp tabloyu uyarlarlar.
+  - Sanal makinenin ACPI'si GPU'nun kendisini adlandırıyorsa tablo oraya yalnızca GPU'nun `_DSM`'sini ekler:
+    "adapted (0 levels)". QEMU 8.0 ve sonrası bir kök portun altındaki her aygıtı adlandırır; örneğin Proxmox'un ilk
+    aktarma portu (`00:1c.0`) için `\_SB.PCI0.SE0.S00`.
+  - Yalnızca kök portun adı varsa tablo GPU'yu onun altında tanımlar: "adapted (1 level)".
+  - **O sanal makinede QEMU'nun ACPI PCI hotplug'ını kapatın.** Açıkken (QEMU'nun 6.1'den beri q35 makineler için
+    varsayılanı) QEMU, bir kök portun altındaki her aygıta kendi `_DSM`'sini verir ve bir tablo ikincisini ekleyemez.
+    `efi.sh` bunu söyler ve tablo eklemez. Proxmox VE'de `/etc/pve/qemu-server/<vmid>.conf` dosyasına şu satırı
+    ekleyin: `args: -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`.
+  - Elle: `SSDT-ARCOFF.dsl`'de `External` ve `Scope` satırlarına GPU'nun yolunu yazın ve `Device (BRG1)` ile
+    `Device (GFX0)`'ı çıkarın; `Scope`'un içinde yalnızca `Method (_DSM, ...)` kalsın.
+- **SMBIOS.** MacPro7,1, #1'deki AMD bilgisayarda çalışıyor ve sanal makinelerde de olağan seçim. iMacPro1,1 de yaygın.
+- **Gerisi sanal makinenin içinde 2.-4. aşamalar.** 2. aşamanın ayarları (`ResizeAppleGpuBars` orada bir şey yapmaz
+  ama zararı da yoktur), uygulamayla ya da `install.sh` ile 3. aşama, uygulamanın EFI sayfasıyla ya da `efi.sh` ile
+  4. aşama. Bir Windows sanal makinesindeki Windows için IntelXe Manager bunu macOS sanal makinesi için yapamaz:
+  okuduğu, Windows sanal makinesidir.
+- **Denetlenmemiş tahminler:** kartın GOP'unun OVMF altında çalışıp DisplayPort'u yakıp yakmadığı; GPU'nun sanal
+  makinenin içinden yeniden başlatmadan sonra temiz başlayıp başlamadığı (ekran karanlık kalırsa sanal makineyi tamamen
+  durdurup yeniden başlatın).
+- **Rapor:** sanal makinenin içindeki IntelXe Manager'dan bir tanılama raporu (Rapor sayfası, *Yönetici modu* açık).
+
 ## İsteğe bağlı: zink ile OpenGL
 
 macOS'un kendi OpenGL'i bu sürücüde yavaş. Minecraft Java (1.13 ve sonrası) ve diğer LWJGL 3 Java oyunları bunun yerine
@@ -561,9 +632,9 @@ Terminal'de:
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-zink-gl.zip
-   ditto -x -k intel-gpu-macos-driver-0.1.7-zink-gl.zip .
-   cd intel-gpu-macos-driver-0.1.7-zink-gl
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-zink-gl.zip
+   ditto -x -k intel-gpu-macos-driver-0.1.8-zink-gl.zip .
+   cd intel-gpu-macos-driver-0.1.8-zink-gl
    ```
 2. Kurun:
 
@@ -615,8 +686,8 @@ kurulu olması ve 64 bit bir Wine öneki gerekir.
 
    ```sh
    cd ~/Downloads
-   ditto -x -k intel-gpu-macos-driver-0.1.7-vulkan.zip .
-   cd intel-gpu-macos-driver-0.1.7-vulkan
+   ditto -x -k intel-gpu-macos-driver-0.1.8-vulkan.zip .
+   cd intel-gpu-macos-driver-0.1.8-vulkan
    sudo ./install.sh                   # /Library/IntelXe/Vulkan; değiştirdiklerini yedekler
    ```
 2. Deneyin:
@@ -706,6 +777,13 @@ da her kareyi panelin çözünürlüğüne küçültür. Ekran ayarı, diğer Hi
 (`/Library/Displays/Contents/Resources/Overrides`).
 
 **Ne kadar denendi:** yalnızca 2560x1440 bir monitörde; başka monitörlerde boyutlar denenmedi.
+
+**Bilinen durum: yeniden başlattıktan sonraki ilk saniyeler.** Modlar açıkken macOS masaüstünü 1280x720 boyutunda
+başlatır, seçtiğiniz boyuta ancak oturum açıldığında geçer. Yaklaşık 10 saniye boyunca ekranın sol üst çeyreğinde,
+diğer pencerelerin üstünde duvar kağıdının yarım boyutlu bir kopyası kalabilir; Dock yetişince kaybolur. Bu macOS'tan
+gelir: otomatik girişte kayıtlı ekran ayarını oturum açıldıktan sonra uygular, HiDPI boyutları olan bir monitörde
+varsayılanı da 2x boyuttur. Ekran ayarında bunu değiştiren bir şey yok (26.7.1'de denendi). Rahatsız ediyorsa ve HiDPI
+boyutu kullanmıyorsanız modları kapatın.
 
 ## Açılmazsa
 
@@ -821,7 +899,7 @@ EFI'nin köküne yazar.
 Yeni bir sürüm eskisinin üzerine kurulur. Kurulu sürümünüz hangisi olursa olsun aynı dört adımı bilgisayarda, macOS'ta
 yaparsınız:
 
-1. Paketi kurun: uygulamanın Sürücü sayfası (*v0.1.7 sürümünü indir*, sonra *Bu paketi kur*) ya da
+1. Paketi kurun: uygulamanın Sürücü sayfası (*v0.1.8 sürümünü indir*, sonra *Bu paketi kur*) ya da
    `sudo ./install.sh --apply`.
 2. **Yeniden başlatmadan önce EFI'deki `IntelXe.kext`'i değiştirin:** uygulamanın EFI sayfası ya da
    `sudo ./efi.sh --apply`.
@@ -840,6 +918,35 @@ bulursunuz.
 - Windows'ta Windows için IntelXe Manager (EFI sayfası, *IntelXe.kext ve SSDT-ARCOFF (4. aşama)*) ya da
   `IntelXe-EFI.ps1` onu değiştirir. Elle de kopyalayabilirsiniz.
 - `config.plist` kaydı olduğu gibi kalır. Kullanılıyorsa `HybridPM.kext`'i de aynı adım değiştirir.
+
+**0.1.7'den:** dört adımı yapın. 0.1.8, `IntelXe.kext`'i (2. adım), `IntelXeFB.kext`'i, `NMXAccel.kext`'i ve Metal
+sürücüsünü (1. adım) ve Metal sürücüsünün sistem diski kopyasını (3. adım, Safari için) değiştiriyor; başka bir şey
+gerekmiyor.
+
+0.1.8'de neler değişti:
+
+- **Başka bir uygulama GPU belleğini bırakırken hesaplama yapan bir programda çok daha az GPU hatası**
+  (`MEMORY_CAT_ERROR`; 0.1.7'nin bilinen sorunu: Safari açıkken Geekbench 7 OpenCL): `IntelXe.kext`. Çok daha seyrek,
+  ama tamamen gitmedi: 17 Kasım'da Safari açıkken yaklaşık 45 denemede 4 hata, 0.1.7'de 6 denemenin 5'inde; geri
+  kalanın olası nedenleri deneniyor.
+- **Yoğun bulanıklık yenileme hızına yetişiyor:** kareler yenileme anını kaçırmayı sürdürdükçe GPU saat takviyesi
+  (display boost), GPU saatini kaçırmalar bitene kadar adım adım yükseltiyor (backdrop blur'la dolu bir web sayfası:
+  180 Hz'de 90 -> 173-177 fps). Video oynatırken ve masaüstü boştayken çekilen güç eskisiyle aynı: `IntelXe.kext`.
+- **Açılışta kapalı ya da bekleme modunda olan bir monitör, açıldığında bütün modlarını alıyor:** `IntelXeFB.kext`
+  EDID'sini yeniden okuyup mod listesini ve VRR'yi yeniden kuruyor. Önceden 165 Hz'de ya da 25 modluk sabit bir
+  listede kalabiliyordu.
+- **Değişken yenileme:** çalışırken yenileme penceresi Linux'taki gibi modun kendi penceresi olarak kalıyor; önceden
+  *Değişken* takılabiliyordu (uygulamanın akıcılık testinde 4-49 fps): `IntelXeFB.kext`. B580'de henüz doğrulanmadı;
+  `sudo sysctl debug.intelxefb_vrr_window=2` bir sonraki yeniden başlatmaya kadar eski davranışa döner.
+- **Memoji seçici, kilit ekranı ve Spotlight artık Metal sürücüsünde çökmüyor** (nullmoth 3.0/3.1 ve bir shader
+  önbelleği yolu düzeltmesi): Metal sürücüsü, iki kopyası da.
+- IntelXe Manager (macOS ve Windows), `efi.sh` ve `IntelXe-EFI.ps1`, kart portunun ACPI adı olmayan B550 ve diğer
+  anakartlarda üç seviyeli `SSDT-ARCOFF`'u hazırlıyor; tanılama raporu artık neredeyse her adımı "zaman aşımı" olarak
+  işaretlemiyor. Xe tarama belleği görüntüsü hâlâ `xe-probe-stick-0.1.0.img.zip`.
+
+0.1.8'den beri bir şey sorun mu çıkarıyor? `sudo sysctl debug.intelxe.disp_boost_misses=0`, bir sonraki yeniden
+başlatmaya kadar 0.1.7'nin GPU saat takviyesine döner (yalnızca GPU boştayken bir pencere açıldığında). Bir sorunu
+çözüyorsa lütfen bunu belirterek bir rapor gönderin ([Sorun bildirmek](#sorun-bildirmek)).
 
 **0.1.6'dan:** dört adımı yapın. 0.1.7, `IntelXe.kext`'i (2. adım), iki kopyadaki Metal sürücüsünü ve Mesa'nın
 Vulkan sürücüsünü (3. adım, Safari için) değiştiriyor. Ardından **yeniden başlattıktan sonra simge önbelleklerini bir
@@ -931,8 +1038,8 @@ her biri bir satır olarak yazılır. Bu ayarlar, ayardan sonra başlayan süre�
 sürücüsünü ancak böyle kullanır. 0.1.4'ün getirdikleri: `IntelXe.kext` (EFI'de), `IntelXeFB.kext`, `NMXAccel.kext` ve
 Metal sürücüsü yenilendi (lock V2, çevirici düzeltmesi, B570'in kimliği, GPU saati ve sıcaklık okumaları, doğrudan
 gönderim). 0.1.4, 0.1.3'ün Mesa'sını ve video kodeklerini korumuştu; 0.1.5 onları da yeniliyor. Uygulamalar çalışırken
-GPU saatini yüksek tutan GuC düşük gecikme ipucu 0.1.4'ten beri varsayılan olarak kapalı. Açıkken, testlerde GPU uzun
-süre boşta kaldıktan sonra GPU hatası görüldü. Uygulamanın *Güç ve uygulama* sayfasından (*Uygulamalar için hızlı GPU
+GPU saatini yüksek tutan GuC düşük gecikme ipucu 0.1.4'ten beri varsayılan olarak kapalı; 17 Kasım 2026'da yeniden
+ölçüldüğünde artık bir kazanç sağlamıyordu. Uygulamanın *Güç ve uygulama* sayfasından (*Uygulamalar için hızlı GPU
 yanıtı*) ya da `sudo touch /Library/GPUBundles/NVMTLDriver.low-latency` ile açabilirsiniz. 0.1.4'te doğrudan gönderim
 de kapalıydı; 0.1.5'ten itibaren varsayılan olarak açık, `-intelxe_nodirect` boot-arg'ı onu kapatır.
 
@@ -973,7 +1080,7 @@ denenmedi. Elimizde Pro B60 ya da Pro B50 yok, hiç çalıştırmadık.
 |---|---|
 | `EFI/OC/Kexts/IntelXe.kext` | EFI, `Kernel > Add` (4. aşama); `-efi.zip`'tekiyle aynı dosya |
 | `EFI/OC/ACPI/SSDT-ARCOFF.aml`, `.dsl` | EFI, `ACPI > Add`, yolu kontrol ettikten sonra (4. aşama) |
-| `EFI/OC/Kexts/HybridPM.kext` | isteğe bağlı: EFI, `Kernel > Add`'de Lilu'nun altına; 12.-14. nesil hibrit Intel işlemciler için |
+| `EFI/OC/Kexts/HybridPM.kext` | isteğe bağlı: EFI, `Kernel > Add`'de Lilu'nun altına; 12.-14. nesil hibrit Intel işlemciler ve Core Ultra 200S/200V için |
 | `Library/Extensions/IntelXeFB.kext`, `NMXAccel.kext`, `NMXAGDC.kext` | `/Library/Extensions` (ekran, hızlandırıcı), `install.sh` ile |
 | `Library/GPUBundles/NVMTLDriverLib.bundle`, `nvmtl/`, `nvmtl-allow.txt` | `/Library/GPUBundles` (Metal sürücüsü, Mesa, codec'ler), `install.sh` ile |
 | (`install.sh` oluşturur) | `/Library/LaunchDaemons/io.github.yusufklncc.intelxe.guard.plist`: bir açılış bir dakikayı doldurunca açılış korumasını temizler |

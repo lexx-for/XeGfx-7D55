@@ -17,9 +17,11 @@
 #   nvmtl/                -> /Library/GPUBundles/nvmtl/                (intel_icd.json + ANV, only if ANV_DYLIB is set)
 #   nvmtl-allow.txt       -> /Library/GPUBundles/nvmtl-allow.txt
 #   mtl_smoke, xlate_check, mtl_cube_read, mtl_props, mtl_f32filter, mtl_timestamps, mtl_gpu_icb, mtl_gpu_icb2, mtl_gpu_icb3, mtl_icb_kept, mtl_icb_cost, mtl_lod_pull, mtl_m4_inherit, mtl_sparse,
-#   mtl_reflection, mtl4_compiler, mtl_sparse_buffer, mtl4_linking, mtl_sparse_tier2, mtl_tile, mtl_mesh_object, mtl_fetch_order   tests (user/tests/metal);
-#   fetchorder_check (host, no GPU); cl_gbmicro (user/tests/gbcl);
-#   refl_host + refl/, link_host + link/, tile_host + tile/ (user/tests/plugin, no GPU)
+#   mtl_reflection, mtl4_compiler, mtl_sparse_buffer, mtl4_linking, mtl_sparse_tier2, mtl_tile, mtl_mesh_object, mtl_fetch_order,
+#   mtl_yuv422, mtl4_e2e   tests (user/tests/metal);
+#   fetchorder_check, fetchorder_test, fetchorder_diff, isync_test (host, no GPU; also .x86_64 on Apple silicon);
+#   yuv422_check (host, no GPU); cl_gbmicro (user/tests/gbcl);
+#   refl_host + refl/, link_host + link/, tile_host + tile/, m4_host (user/tests/plugin, no GPU)
 #
 # Nothing here installs or loads anything. Inputs (environment):
 #   MACKERNELSDK   MacKernelSDK checkout (default <repo>/external/MacKernelSDK)
@@ -185,15 +187,59 @@ if want tests || [ "$WHAT" = all ]; then
   # host check of when a presented frame was due at a vblank (kexts/NVRM/accel/nmx_vbldue.h, dispboost)
   xcrun --sdk "$SDK" clang++ -isysroot "$SDK" -std=c++17 -Wall -Wextra -Werror -I"$NM/kexts/NVRM/accel" \
     -o "$OUT/nmx_vbldue_test" "$NM/kexts/NVRM/accel/tests/nmx_vbldue_test.cpp" && "$OUT/nmx_vbldue_test"
+  # host check of debug.nmxaccel_present_us's stage table (kexts/NVRM/accel/nmx_present_stats.h)
+  xcrun --sdk "$SDK" clang++ -isysroot "$SDK" -std=c++17 -Wall -Wextra -Werror -I"$NM/kexts/NVRM/accel" \
+    -o "$OUT/nmx_present_stats_test" "$NM/kexts/NVRM/accel/tests/nmx_present_stats_test.cpp" && "$OUT/nmx_present_stats_test"
+  # host check of where a flip's completion finishes its frame (kexts/NVRM/accel/nmx_finish_route.h, presentcost)
+  xcrun --sdk "$SDK" clang++ -isysroot "$SDK" -std=c++17 -Wall -Wextra -Werror -I"$NM/kexts/NVRM/accel" \
+    -o "$OUT/nmx_finish_route_test" "$NM/kexts/NVRM/accel/tests/nmx_finish_route_test.cpp" && "$OUT/nmx_finish_route_test"
+  # host check of the VRR words of a transaction completion (kexts/NVRM/accel/nmx_vrr_txn.h, vrrpace)
+  xcrun --sdk "$SDK" clang++ -isysroot "$SDK" -std=c++17 -Wall -Wextra -Werror -I"$NM/kexts/NVRM/accel" \
+    -o "$OUT/nmx_vrr_txn_test" "$NM/kexts/NVRM/accel/tests/nmx_vrr_txn_test.cpp" && "$OUT/nmx_vrr_txn_test"
   for t in mtl_smoke xlate_check mtl_cube_read mtl_props mtl_f32filter mtl_timestamps mtl_gpu_icb mtl_gpu_icb2 mtl_gpu_icb3 mtl_icb_kept mtl_icb_cost mtl_lod_pull mtl_m4_inherit mtl_sparse \
            mtl_reflection mtl4_compiler mtl_sparse_buffer mtl4_linking mtl_sparse_tier2 mtl_tile mtl_mesh_object mtl_fetch_order; do
     xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O1 -g -Wall \
       -Werror=unguarded-availability-new -o "$OUT/$t" "$REPO/user/tests/metal/$t.m" -framework Foundation -framework Metal -framework IOKit
   done
-  # host check of the framebuffer-fetch ordering analysis (plugin/nvmtl_fetch_order.h): the triangle partition on fixed and
-  # random meshes; given SPIR-V modules, the certifier's answer for each
-  xcrun --sdk "$SDK" clang -isysroot "$SDK" -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$NM/plugin" \
-    -o "$OUT/fetchorder_check" "$REPO/user/tests/metal/fetchorder_check.c" && "$OUT/fetchorder_check" | tail -1
+  # mtl4_e2e: Metal 4 end to end and the Metal 3 / Metal 4 benchmark; from macOS 13 (the Metal 4 parts are guarded, SKIP below 26)
+  xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -O1 -g -Wall \
+    -Werror=unguarded-availability-new -o "$OUT/mtl4_e2e" "$REPO/user/tests/metal/mtl4_e2e.m" -framework Foundation -framework Metal -framework IOKit
+  # Host checks of plugin headers, built and run for every architecture this Mac runs: arm64 and x86_64 on Apple silicon
+  # (x86_64 under Rosetta: the plugin is x86_64, and nvmtl_fetch_order.h's SSE2 paths exist only there), x86_64 on an
+  # Intel Mac. hostcheck NAME SOURCE [ARGS...] writes NAME (this Mac's own architecture) and NAME.x86_64 (Apple silicon)
+  # and prints each one's last line; a failing check stops the build.
+  HOSTARCH=$(uname -m)
+  hostcheck() {
+    local n=$1 src=$2 a o r; shift 2
+    for a in $HOSTARCH $([ "$HOSTARCH" = arm64 ] && echo x86_64); do
+      o=$OUT/$n; [ "$a" = "$HOSTARCH" ] || o=$OUT/$n.$a
+      xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch "$a" -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$NM/plugin" -o "$o" "$src"
+      if [ "$a" != "$HOSTARCH" ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then echo "  $n ($a): built, not run (no Rosetta)"; continue; fi
+      r=$("$o" "$@" 2>&1) || { printf '%s\n' "$r" | tail -20; echo "$n ($a) FAILED"; exit 1; }
+      printf '  %s (%s): %s\n' "$n" "$a" "$(printf '%s\n' "$r" | tail -1)"
+    done
+  }
+  # the framebuffer-fetch ordering analysis (plugin/nvmtl_fetch_order.h): fetchorder_check, the triangle partition on fixed
+  # and random meshes (given SPIR-V modules, the certifier's answer for each); fetchorder_test, PR #16's quad fast path and
+  # partition against the pre-PR #16 one (plugin/tests/fetchorder_ref.h; "fetchorder_test bench" adds timings);
+  # fetchorder_diff, the differential fuzz of the PR's review (sound partitions, pair tests within 9.5e-7 of the margin)
+  hostcheck fetchorder_check "$REPO/user/tests/metal/fetchorder_check.c"
+  hostcheck fetchorder_test "$NM/plugin/tests/fetchorder_test.c"
+  hostcheck fetchorder_diff "$NM/plugin/tests/fetchorder_diff.c"
+  # the per-command-buffer implicit IOSurface sync list (plugin/nvmtl_isync_list.h): 64 inline, then the heap
+  hostcheck isync_test "$NM/plugin/tests/isync_test.c"
+  # host check of the plugin's non-throwing path conversion (plugin/nvmtl_fspath.h): empty, NUL, lone surrogate, too long
+  # -> no path and no exception (an exception there took Spotlight down on 0.1.7, XR-164F1A39)
+  xcrun --sdk "$SDK" clang -isysroot "$SDK" -fobjc-arc -O1 -Wall -Wextra -Werror -I"$NM/plugin" \
+    -o "$OUT/fspath_check" "$REPO/user/tests/plugin/fspath_check.m" -framework Foundation && "$OUT/fspath_check" | tail -1
+  # host check of the 4:2:2 video textures (plugin/nvmtl_yuv422.h, nvmtl_y422_convert.h, nvmtl_y422_pixel.inc): the decoder
+  # against values measured on an Apple GPU, the GPU pass's rule against it, the pass's bounds, the NVMTL_YUV422 switch
+  xcrun --sdk "$SDK" clang -isysroot "$SDK" -O1 -Wall -Wextra -Werror -I"$NM/plugin" \
+    -o "$OUT/yuv422_check" "$REPO/user/tests/plugin/yuv422_check.c" && "$OUT/yuv422_check" | tail -1
+  # mtl_yuv422: the same textures on the GPU (own, IOSurface, CVMetalTextureCache '2vuy', buffer blit); passes on Apple's driver
+  xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O1 -g -Wall -I"$NM/plugin" \
+    -Werror=unguarded-availability-new -o "$OUT/mtl_yuv422" "$REPO/user/tests/metal/mtl_yuv422.m" \
+    -framework Foundation -framework Metal -framework IOSurface -framework CoreVideo
   # refl_host: the plugin's pipeline reflection against Apple's answers, no GPU (refl_host NVMTLDriver.bundle refl)
   xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O1 -g -Wall -I"$REPO/user/tests/metal" \
     -o "$OUT/refl_host" "$REPO/user/tests/plugin/refl_host.m" -framework Foundation -framework Metal
@@ -206,6 +252,10 @@ if want tests || [ "$WHAT" = all ]; then
   xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O1 -g -Wall -Werror=unguarded-availability-new \
     -I"$REPO/user/tests/metal" -o "$OUT/tile_host" "$REPO/user/tests/plugin/tile_host.m" -framework Foundation -framework Metal
   rm -rf "$OUT/tile"; cp -R "$REPO/user/tests/plugin/tile" "$OUT/tile"
+  # m4_host: the Metal 4 layer (NVMTLMetal4.m) over stand-in Metal 3 objects, no GPU (m4_host NVMTLDriver.bundle): commit feedback,
+  # allocatedSize, depth/stencil pipeline variants, suspended/resumed passes, MTL4 acceleration structure descriptors
+  xcrun --sdk "$SDK" clang -isysroot "$SDK" -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -O1 -g -Wall -Werror=unguarded-availability-new \
+    -I"$REPO/user/tests/metal" -o "$OUT/m4_host" "$REPO/user/tests/plugin/m4_host.m" -framework Foundation -framework Metal
   # the descriptor models (docs/design/DESCRIPTOR-MODEL.md section 13): binding paths and CPU cost per draw on the B580, and
   # the host model of the buffer model's region reuse (run here)
   for t in mtl_desc_paths mtl_desc_cost; do

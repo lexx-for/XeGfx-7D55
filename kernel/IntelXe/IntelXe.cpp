@@ -91,6 +91,10 @@ uint32_t xeGucSubmitVersion() {
 #include "xe_aspm.h"   // PCIe capability register offsets
 #include "uapi/intelxe_bootargs.h"   // the boot-arg names before the rename, for one release
 #include "xe_tlbinval.h"   // xeBindTlbFenceWrite (debug.intelxe.bind_tlb_fence)
+#include "xe_l2flush.h"   // presentcost: forcewake domains of the L2 flush
+#include "xe_waitlat.h"    // dispatchlat: the interrupt source choice (xeIrqFilterWanted)
+#include "xe_ggttwa.h"     // ggttwa: Wa_22019338487, the GGTT write counter
+#include "xe_waaudit.h"    // waaudit: Wa_16023588340's suspend half (debug.intelxe.wa_skip bit 2)
 #include "uapi/intelxe_bootguard.h"  // the boot guard's rules (shared with IntelXeFB.kext and tests/bootguard_test.cpp)
 
 OSDefineMetaClassAndStructors(IntelXe, IOService)
@@ -285,6 +289,7 @@ int gDeferAsync = 1;
 SYSCTL_INT(_debug_intelxe, OID_AUTO, unbind_async, CTLFLAG_RW, &gDeferAsync, 0, "VM_BIND: unbinds free their pages after an asynchronous TLB invalidation; 0 = wait in the ioctl");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, hugepages, CTLFLAG_RW, &gHugePages, 0, "new binds: 2 MB / 1 GB leaves and PS64 (0 = 4 KB only; boot-arg -intelxe_nohugepages)");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, range_inval, CTLFLAG_RW, &gRangeInval, 0, "unbinds: ranged per-ASID TLB invalidation; 0 = full");
+SYSCTL_INT(_debug_intelxe, OID_AUTO, tlb_op, CTLFLAG_RW, &gTlbOp, 0, "A/B test only: PPGTT TLB invalidations bit 0 = without FLUSH_CACHE, bit 1 = LITE everywhere, bit 2 = HEAVY everywhere (Linux's, before tlblite); 0 = default: LITE where the frees wait for the VM's jobs, else HEAVY");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, bind_async, CTLFLAG_RW, &gBindAsync, 0, "rb8f: 1 = a VM_BIND with in-fences pending is queued on its bind queue and applied when they signal (xe_pt_update_ops_run via a job); 0 = waited for in the ioctl (default)");
 // rb8cost: bind_tlb_fence 0 (the VM_BIND out-fence without the invalidation of what it unbound, rb8b) is unsafe: on the
 // B580 (13 Nov) its first Geekbench run had 3 GuC context resets and a GT reset, for no speed. A write of 0 is refused
@@ -308,6 +313,29 @@ SYSCTL_INT(_debug_intelxe, OID_AUTO, defer_jobs, CTLFLAG_RW, &gDeferJobs, 0, "rb
 SYSCTL_INT(_debug_intelxe, OID_AUTO, tlb_inring, CTLFLAG_RW, &gTlbInring, 0, "tlbinring: 0 = an EXEC whose only pending in-fences are TLB invalidations waits in the FIFO (default); 1 = waits in the ring (MI_SEMAPHORE_WAIT) when its queue is armed, which stays armed; 2 = on the normal ring path too (DESIGN-rb8-cost.md)");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, ggtt_inval_wait, CTLFLAG_RW, &gGgttInvalWait, 0, "rb8cost: 1 = GGTT invalidations through the GuC are waited for (rb8d, default); 0 = issued only (DESIGN-rb8-cost.md)");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, tlb_every_batch, CTLFLAG_RW, &gTlbEveryBatch, 0, "rb7k: 1 = every batch on a scratch VM invalidates the TLB first (Linux xe batch_invalidate_tlb); 0 = only after page-table changes (default)");
+// catpatch: the GPGPU preemption level of render contexts (xe_preempt.h; Linux's debugfs gpgpu_preemption_level)
+static int gpgpuPreemptHandler SYSCTL_HANDLER_ARGS {
+	int v = gGpgpuPreempt, err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || !req->newptr) return err;
+	return xeGpgpuPreemptSet(v);
+}
+extern int gDsWmb;   // catpatch (xe_core.cpp dsMboxSet)
+SYSCTL_INT(_debug_intelxe, OID_AUTO, ds_wmb, CTLFLAG_RW, &gDsWmb, 0,
+	"dswmb/catpatch: 1 = direct submission runs xe_device_wmb (sfence + posted MMIO write) before the mailbox releases a job (Linux, default since rc018b); 2 = that and an MMIO read (posted BAR writes completed; not Linux); 0 = clflush + mfence of the mailbox only (0.1.7 and earlier, A/B only)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, gpgpu_preempt, CTLTYPE_INT | CTLFLAG_RW, &gGpgpuPreempt, 0, gpgpuPreemptHandler, "I",
+	"GPGPU preemption level of render contexts, set in the ring before every render batch: 0 = unchanged (the hardware's mid-thread; MEMORY_CAT_ERRORs without a system routine), 1 = mid-thread (refused if WMTP is fused off), 2 = thread-group (faults too), 3 = command (default; Linux debugfs gpgpu_preemption_level)");
+static int ctxPreemptHandler SYSCTL_HANDLER_ARGS {
+	if (req->p && proc_suser(req->p)) return EPERM;   // process names, as debug.intelxe.g2h
+	static constexpr size_t kLen = 4096;
+	char *buf = static_cast<char *>(IOMalloc(kLen));
+	if (!buf) return ENOMEM;
+	const int n = gDev ? xeCtxPreemptString(buf, kLen) : snprintf(buf, kLen, "no device\n");
+	int err = SYSCTL_OUT(req, buf, (size_t)(n > 0 ? (n < (int)kLen - 1 ? n : (int)kLen - 1) : 0) + 1);
+	IOFree(buf, kLen);
+	return err;
+}
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, ctxpreempt, CTLTYPE_STRING | CTLFLAG_RD, nullptr, 0, ctxPreemptHandler, "A",
+	"catpatch: the knob, the WMTP fuse, CAT/reset counters and each render context's saved CS_CHICKEN1 and CONTEXT_CONTROL (root)");
 static int gtResetHandler SYSCTL_HANDLER_ARGS {
 	int v = 0, err = sysctl_handle_int(oidp, &v, 0, req);
 	if (err || !req->newptr) return err;
@@ -342,7 +370,7 @@ SYSCTL_PROC(_debug_intelxe, OID_AUTO, vcs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG
 	"rb7o: video queues (logical masks, the engine each last job started on) and user interrupts per video engine");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, vcs_busy, CTLTYPE_STRING | CTLFLAG_RD, nullptr, 1, vcsHandler, "A",
 	"rb7o: video engine busy sampling over 250 ms (root; wakes the media GT while it samples)");
-extern char gG2hLog[4096];
+extern char gG2hLog[65536];   // catdiag: was 4 KB
 #if INTELXE_DEBUG
 // Batch dumps hold other processes' command dwords: debug builds only, and readable by root only (no CTLFLAG_ANYBODY).
 extern char gExecLog[16384];
@@ -362,6 +390,10 @@ static int g2hHandler SYSCTL_HANDLER_ARGS {
 	return err;
 }
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, g2h, CTLTYPE_STRING | CTLFLAG_RD, nullptr, 0, g2hHandler, "A", "unusual G2H messages (root)");
+// catdiag: a diagnostic build. The kext's bundle version is VERSION's (build.py takes no suffix, and a kext version must
+// parse as one), so this says which build is loaded: `sysctl debug.intelxe.build`.
+static char gBuildTag[] = "rc018d: rc018c + catnight (waaudit with the CONTEXT_CONTROL fix, catdiag timeline, catpatch knobs) + gpgpu_preempt 3 (command level) by default";
+SYSCTL_STRING(_debug_intelxe, OID_AUTO, build, CTLFLAG_RD | CTLFLAG_ANYBODY, gBuildTag, 0, "diagnostic build tag");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, nullptr, 0, statsHandler, "A", "interrupt, scheduler and TLB counters");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, dispcheck, CTLTYPE_STRING | CTLFLAG_RD, nullptr, 0, dispCheckHandler, "A",
 	"display buffers read back by CPU, copy engine (raw, decompressed) and CPU after an L2 flush (root)");
@@ -736,6 +768,27 @@ static int fwHoldHandler SYSCTL_HANDLER_ARGS {
 	return err;
 }
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, fw_hold, CTLTYPE_INT | CTLFLAG_RW, nullptr, 0, fwHoldHandler, "I", "1 holds GT and render forcewake (no RC6)");
+// presentcost (xe_l2flush.h): the forcewake of the L2 flush NMXAccel asks for before every flip, and its time
+int gL2FlushFw = 0;
+XeL2Stat gL2Stat;
+static int l2FlushFwHandler SYSCTL_HANDLER_ARGS {
+	int v = gL2FlushFw, err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || !req->newptr) return err;
+	if (v != 0 && v != 1) return EINVAL;
+	gL2FlushFw = v;
+	return 0;
+}
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, l2flush_fw, CTLTYPE_INT | CTLFLAG_RW, nullptr, 0, l2FlushFwHandler, "I",
+	"presentcost: forcewake of the L2 flush before a flip: 0 = GT + render (default), 1 = the GT domain alone (Linux xe_device_l2_flush)");
+static int l2FlushUsHandler SYSCTL_HANDLER_ARGS {
+	if (req->newptr) { bzero(&gL2Stat, sizeof gL2Stat); return 0; }   // any write starts the samples over
+	char b[320];
+	int n = xeL2StatFormat(b, sizeof b, gL2Stat);
+	if (n < 0) n = 0;
+	return SYSCTL_OUT(req, b, (size_t)n + 1);
+}
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, l2flush_us, CTLTYPE_STRING | CTLFLAG_RW, nullptr, 0, l2FlushUsHandler, "A",
+	"presentcost: L2 flushes (n, failed, GT-only) and their time in us (avg max): forcewake get, XE2_GLOBAL_INVAL, put, total; write to reset");
 // slpcboost (xe_slpcboost.h, docs/design/DESIGN-game-mode.md): any user may write N MHz for a ten-second floor lease
 // (renewed by the next write, 0 ends it; one lease, the latest write wins; clamped to RPn..slpc_max; 10 requests a
 // second, releases always taken; EAGAIN while the GT sleeps or resets; sleep ends it). Read: the lease's floor (0 =
@@ -761,6 +814,10 @@ SYSCTL_PROC(_debug_intelxe, OID_AUTO, slpc_boost_ms, CTLTYPE_INT | CTLFLAG_RD | 
 // disp_boost_ms on the GT's minimum clock (disp_boost_mhz, 0 = RP0 or slpc_max), renewed by each further miss, at most 5
 // new leases a second; never above slpc_max, never with freq_manual or the power-saving profile; sleep or writing 0 ends
 // it. Root writes the knobs; anyone reads disp_boost_stats. Boot-arg -intelxe_nodispboost: 0 from the start.
+// dispadapt (16 Nov): with disp_boost_adapt 1 (default) or 2 the misses go through the adaptive rules instead
+// (xe_slpcboost.h XeDispAdapt: stepped floor, effectiveness check and hold-off, sustained lease; disp_boost_eff_pct,
+// _eval_ms, _sustain_ms, _down_ms, _hold_ms, _hold_max_ms, _step0_mhz, _step1_mhz); disp_boost_ms is then the length of
+// a lease not yet proven, disp_boost_mhz the top step. The idle-exit lease (disp_boost_idle_ms) is the same either way.
 static int dispBoostHandler SYSCTL_HANDLER_ARGS {
 	int v = gDispBoost, err = sysctl_handle_int(oidp, &v, 0, req);
 	if (err || !req->newptr) return err;
@@ -775,18 +832,55 @@ static int dispBoostRangeHandler SYSCTL_HANDLER_ARGS {   // arg1 the knob, arg2 
 	const int lo = k == &gDispBoostMs || k == &gDispBoostIdleMs ? 10 : 0;   // disp_boost_misses 0: the miss trigger off
 	if (v < lo || v > arg2) return EINVAL;
 	*k = v;
+	if (k == &gDispBoostMisses) xeDispBoostKnob();   // 0: the adaptive lease ends now
 	return 0;
+}
+// dispadapt (16 Nov): the miss trigger's adaptive rules (xe_slpcboost.h XeDispAdapt). arg1 the knob; its range here.
+static int dispAdaptKnobHandler SYSCTL_HANDLER_ARGS {
+	int *k = static_cast<int *>(arg1);
+	int v = *k, err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || !req->newptr) return err;
+	struct R { const int *k; int lo, hi; };
+	static const R r[] = {{&gDispBoostAdapt, 0, 2}, {&gDispBoostEffPct, 1, 100}, {&gDispBoostEvalMs, 100, 5000},
+		{&gDispBoostSustainMs, 10, 5000}, {&gDispBoostDownMs, 50, 10000}, {&gDispBoostHoldMs, 100, 60000},
+		{&gDispBoostHoldMaxMs, 100, 600000}, {&gDispBoostStep0Mhz, 0, 4000}, {&gDispBoostStep1Mhz, 0, 4000}};
+	for (const R &e : r)
+		if (e.k == k) {
+			if (v < e.lo || v > e.hi) return EINVAL;
+			*k = v;
+			if (k == &gDispBoostAdapt) xeDispBoostKnob();   // 0: the adaptive lease ends now
+			return 0;
+		}
+	return EINVAL;
 }
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostMs, 200, dispBoostRangeHandler, "I",
 	"display boost lease length, ms (10-200; default 200): it ends this long after the last missed vblank");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_misses, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostMisses, 8, dispBoostRangeHandler, "I",
-	"missed vblanks, each less than a lease length after the last, that start a display boost (1-8; 0 = the miss trigger off, the default)");
+	"missed vblanks, each less than a lease length after the last, that start a display boost (1-8, default 1; 0 = the miss trigger off)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_adapt, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostAdapt, 0, dispAdaptKnobHandler, "I",
+	"miss trigger rules: 1 = adaptive, stepped floor (default), 2 = adaptive, top step only, 0 = plain lease (disp_boost_ms at disp_boost_mhz)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_eff_pct, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostEffPct, 0, dispAdaptKnobHandler, "I",
+	"adaptive: misses in an epoch >= this % of the pre-boost ones in the same time = ineffective, hold-off (1-100, default 50)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_eval_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostEvalMs, 0, dispAdaptKnobHandler, "I",
+	"adaptive: the epoch (boosted time per verdict) and the pre-boost window, ms (100-5000, default 1000)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_sustain_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostSustainMs, 0, dispAdaptKnobHandler, "I",
+	"adaptive: a proven lease at the lowest step lasts this long after the last miss, ms (10-5000, default 500)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_down_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostDownMs, 0, dispAdaptKnobHandler, "I",
+	"adaptive: no miss this long above the lowest step = one step down (doubles after a failed step-down, up to 8x), ms (50-10000, default 1000)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_hold_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostHoldMs, 0, dispAdaptKnobHandler, "I",
+	"adaptive: the first hold-off after an ineffective boost, doubling per failure, ms (100-60000, default 2000)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_hold_max_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostHoldMaxMs, 0, dispAdaptKnobHandler, "I",
+	"adaptive: the longest hold-off, ms (100-600000, default 30000)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_step0_mhz, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostStep0Mhz, 0, dispAdaptKnobHandler, "I",
+	"adaptive: the lowest step, MHz (0 = the midpoint of max(RPe, slpc_min) and the top, default)");
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_step1_mhz, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostStep1Mhz, 0, dispAdaptKnobHandler, "I",
+	"adaptive: the middle step, MHz (0 = the midpoint of step0 and the top, default)");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_idle_ms, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostIdleMs, 1000, dispBoostRangeHandler, "I",
 	"display boost lease for the first frame after a quiet display (NMXAccel debug.nmxaccel_idle_boost_ms), ms (10-1000; default 400)");
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, disp_boost_mhz, CTLTYPE_INT | CTLFLAG_RW, &gDispBoostMhz, 4000, dispBoostRangeHandler, "I",
 	"display boost floor, MHz (0 = RP0, or slpc_max when lower; clamped to [RPn, slpc_max])");
 static int dispBoostStatsHandler SYSCTL_HANDLER_ARGS {
-	char buf[512];
+	char buf[1536];
 	const int n = xeDispBoostStats(buf, sizeof buf);
 	return SYSCTL_OUT(req, buf, (size_t)(n > 0 ? (n < (int)sizeof buf ? n : (int)sizeof buf - 1) : 0) + 1);
 }
@@ -816,6 +910,53 @@ static int directHandler SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug_intelxe, OID_AUTO, direct, CTLTYPE_INT | CTLFLAG_RW, nullptr, 0, directHandler, "I", "1 = direct submission for low-latency compute queues (armed ring slot, mailbox; default, -intelxe_nodirect: 0); 0 = off");
 SYSCTL_INT(_debug_intelxe, OID_AUTO, direct_idle_us, CTLFLAG_RW, &gDirectIdleUs, 0, "direct submission: a queue leaves after this long without a job (us, 20-1000000)");
+// debug.intelxe.irq_wake / sync_spin_us / waitlat_stats (dispatchlat, xe_waitlat.h): a small job's completion seen sooner.
+// irq_wake 1: the MSI filter wakes the waiters before the work loop handles the interrupt; only with the filter source
+// (opt-in: boot-arg -intelxe_irqfilter or NVRAM intelxe-irqfilter=1), otherwise it is kept but does nothing (one log
+// line). sync_spin_us N: a syncobj wait polls its queue seqnos for up to N us (max 1000) with the client lock dropped
+// before it sleeps. Both 0 by default.
+static int irqWakeHandler SYSCTL_HANDLER_ARGS {
+	int v = gIrqWake, err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || !req->newptr) return err;
+	gIrqWake = v ? 1 : 0;
+	static bool told;
+	if (gIrqWake && !gIrqFilterOn && !told) {
+		told = true;
+		say("irq_wake 1 has no effect: the interrupt has the plain source (boot with -intelxe_irqfilter or NVRAM intelxe-irqfilter=1)\n");
+	}
+	return 0;
+}
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, irq_wake, CTLTYPE_INT | CTLFLAG_RW, &gIrqWake, 0, irqWakeHandler, "I",
+	"1 = wake waiters from the interrupt filter (dispatchlat; needs the filter source: -intelxe_irqfilter / NVRAM intelxe-irqfilter=1); 0 = from the work loop only (default)");
+SYSCTL_INT(_debug_intelxe, OID_AUTO, sync_spin_us, CTLFLAG_RW, &gSyncSpinUs, 0, "syncobj waits poll their seqnos this long before sleeping (us, 0 = off, max 1000; dispatchlat)");
+// debug.intelxe.ggtt_wa (ggttwa, xe_ggttwa.h): Wa_22019338487 as Linux applies it on BMG-G21's primary GT, a dummy write
+// to GMD_ID after every 1100 CPU writes of GGTT entries (IntelXe's and IntelXeFB's together). 1 (default, Linux), 0 off
+// for A/B tests; the boot-arg -intelxe_noggttwa starts it at 0. Read at every entry write, so it acts at once.
+int gGgttWa = 1;
+SYSCTL_INT(_debug_intelxe, OID_AUTO, ggtt_wa, CTLFLAG_RW, &gGgttWa, 0,
+	"Wa_22019338487: 1 = dummy GMD_ID write after every 1100 GGTT entry writes on graphics 20.01 (Linux, default; -intelxe_noggttwa: 0); 0 = off");
+// debug.intelxe.wa_skip / default_lrc (waaudit, xe_waaudit.h, docs/design/DESIGN-wa-audit.md): the workarounds the
+// Linux audit of 4 Dec 2026 added, for A/B night tests. wa_skip is a bitmask of those to leave out (0 = all on, Linux):
+// bit 0 Wa_14019789679 (the SVG state in the golden render context; read when the golden contexts are recorded, at
+// bring-up), bit 1 lrc_setup DISABLE_WMTP_ON_UNSUPPORTED_HW (CS_CHICKEN1 thread-group preemption in render/compute
+// contexts when XEHP_FUSE4 bit 20 is set; read at each queue creation), bit 2 Wa_16023588340's suspend half
+// (CG_DIS_CNTLBUS cleared before system sleep). Boot-arg intelxe_wa_skip=N.
+// default_lrc 1 = render contexts start as a copy of the golden render context (Linux's default LRC); 0 (default) = the
+// empty image as before. Read at each queue creation; boot-arg -intelxe_default_lrc starts it at 1.
+int gWaSkip = 0;
+int gDefaultLrc = 0;
+uint32_t gFuse4;
+SYSCTL_INT(_debug_intelxe, OID_AUTO, wa_skip, CTLFLAG_RW, &gWaSkip, 0,
+	"waaudit: workarounds to leave out, bit 0 = Wa_14019789679 SVG state in the golden render context (next bring-up), bit 1 = CS_CHICKEN1 WMTP-fuse LRI (next queue), bit 2 = Wa_16023588340 CG_DIS_CNTLBUS clear at suspend; 0 = all on (Linux, default)");
+SYSCTL_INT(_debug_intelxe, OID_AUTO, default_lrc, CTLFLAG_RW, &gDefaultLrc, 0,
+	"waaudit: 1 = new render contexts are copies of the golden render context (Linux's default LRC: restored at the first switch-in); 0 = empty image, engine state not restored at the first switch-in (default)");
+static int waitLatStatsHandler SYSCTL_HANDLER_ARGS {
+	char buf[320];
+	const int n = xeWaitLatString(buf, sizeof buf);
+	return SYSCTL_OUT(req, buf, (size_t)(n > 0 && n < (int)sizeof buf - 1 ? n : (int)sizeof buf - 1) + 1);
+}
+SYSCTL_PROC(_debug_intelxe, OID_AUTO, waitlat_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY, nullptr, 0, waitLatStatsHandler, "A",
+	"dispatchlat: interrupt-filter wakeups and syncobj-wait polls");
 // debug.intelxe.dump: every value a report needs, read-only, in one call (tools/report/collect-macos.sh reads it first).
 // Format: "intelxe-dump 1", then "[section]" blocks: the integer tunables as name = value, the bring-up report
 // (debug.intelxe.state), interrupt/scheduler/TLB counters (stats), VRAM and BAR window use (vram) and the VRAM-shared
@@ -873,9 +1014,12 @@ static int dumpHandler SYSCTL_HANDLER_ARGS {
 		dumpf(b, kLen, &n, "slpc_boost = %d\nslpc_boost_ms = %d\n", boostMhz, boostMs);
 	}
 	{
-		char db[512];
-		const int k = xeDispBoostStats(db, sizeof db);
-		dumpText(b, kLen, &n, "disp_boost", db, k > 0 ? (size_t)(k < (int)sizeof db ? k : (int)sizeof db - 1) : 0);
+		const int k = xeDispBoostStats(t, 16384);   // t: free until the stats below
+		dumpText(b, kLen, &n, "disp_boost", t, k > 0 ? (size_t)(k < 16383 ? k : 16383) : 0);
+	}
+	{
+		const int k = xeWaitLatString(t, 16384);   // dispatchlat: the interrupt source, irq_wake, the poll counters
+		dumpText(b, kLen, &n, "waitlat_stats", t, k > 0 ? (size_t)(k < 16383 ? k : 16383) : 0);
 	}
 	IOLockLock(gSayLock);
 	dumpText(b, kLen, &n, "state", gState, strnlen(gState, sizeof(gState)));
@@ -1125,6 +1269,7 @@ bool IntelXe::start(IOService *provider) {
 	sysctl_register_oid(&sysctl__debug_intelxe_freq);
 	sysctl_register_oid(&sysctl__debug_intelxe_freq_manual);
 	sysctl_register_oid(&sysctl__debug_intelxe_g2h);
+	sysctl_register_oid(&sysctl__debug_intelxe_build);   // catdiag
 	sysctl_register_oid(&sysctl__debug_intelxe_irq);
 	sysctl_register_oid(&sysctl__debug_intelxe_video);
 	sysctl_register_oid(&sysctl__debug_intelxe_media_slpc);
@@ -1138,7 +1283,11 @@ bool IntelXe::start(IOService *provider) {
 #endif
 	sysctl_register_oid(&sysctl__debug_intelxe_unbind_async);
 	sysctl_register_oid(&sysctl__debug_intelxe_range_inval);
+	sysctl_register_oid(&sysctl__debug_intelxe_tlb_op);   // tlblite
 	sysctl_register_oid(&sysctl__debug_intelxe_tlb_every_batch);
+	sysctl_register_oid(&sysctl__debug_intelxe_gpgpu_preempt);   // catpatch
+	sysctl_register_oid(&sysctl__debug_intelxe_ds_wmb);          // catpatch
+	sysctl_register_oid(&sysctl__debug_intelxe_ctxpreempt);      // catpatch
 	sysctl_register_oid(&sysctl__debug_intelxe_bind_async);
 	// rb8cost knobs (DESIGN-rb8-cost.md); WAS defined but never registered, so `sysctl debug.intelxe.exec_tlb_dep` etc.
 	// were unknown and the night's phase_rb8cost skipped itself
@@ -1331,12 +1480,21 @@ void IntelXe::stop(IOService *provider) {
 	sysctl_unregister_oid(&sysctl__debug_intelxe_sensors);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_sensors_raw);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_jobtime_stats);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_waitlat_stats);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_ggtt_wa);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_sync_spin_us);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_wa_skip);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_default_lrc);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_irq_wake);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_direct_idle_us);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_direct);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_jobtime);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_stats);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_unbind_async);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_tlb_every_batch);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_gpgpu_preempt);   // catpatch
+	sysctl_unregister_oid(&sysctl__debug_intelxe_ds_wmb);          // catpatch
+	sysctl_unregister_oid(&sysctl__debug_intelxe_ctxpreempt);      // catpatch
 	sysctl_unregister_oid(&sysctl__debug_intelxe_bind_async);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_bind_tlb_fence);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_exec_tlb_dep);
@@ -1344,6 +1502,7 @@ void IntelXe::stop(IOService *provider) {
 	sysctl_unregister_oid(&sysctl__debug_intelxe_ggtt_inval_wait);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_tlb_inring);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_range_inval);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_tlb_op);   // tlblite
 	sysctl_unregister_oid(&sysctl__debug_intelxe_hugepages);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_ctx_policies);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_rc_yield);
@@ -1364,6 +1523,7 @@ void IntelXe::stop(IOService *provider) {
 	sysctl_unregister_oid(&sysctl__debug_intelxe_video);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_irq);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_g2h);
+	sysctl_unregister_oid(&sysctl__debug_intelxe_build);   // catdiag
 	sysctl_unregister_oid(&sysctl__debug_intelxe_freq_manual);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_freq);
 	sysctl_unregister_oid(&sysctl__debug_intelxe_hwconfig);
@@ -1749,29 +1909,64 @@ bool IntelXe::forcewake(bool on, uint32_t gt) {
 	bool ok = true;
 	const char *dom = "GT";
 	IOLockLock(gFwLock);
+	// presentcost: the L2 flush's GT-only references (fwGtOnly, forcewakeGt) keep the GT domain awake on their own; a
+	// primary-GT get then only adds render, and its last put leaves GT to them (xe_l2flush.h)
+	const XeFwRefs refs = { fwCount[g], g ? 0u : fwGtOnly };
 	if (on) {
 		if (!fwCount[g]) {
-			wr(gt + FORCEWAKE_GT, 0x10001);
-			ok = waitFor(gt + FORCEWAKE_ACK_GT_MTL, 1, 1, 50000, &ack) && ack != ~0u;
-			if (ok && !gt) {
+			const unsigned w = g ? kXeFwWakeGt : xeFwGetFull(refs);
+			if (w & kXeFwWakeGt) {
+				wr(gt + FORCEWAKE_GT, 0x10001);
+				ok = waitFor(gt + FORCEWAKE_ACK_GT_MTL, 1, 1, 50000, &ack) && ack != ~0u;
+			}
+			if (ok && (w & kXeFwWakeRender)) {
 				dom = "render";
 				wr(FORCEWAKE_RENDER, 0x10001);
 				ok = waitFor(FORCEWAKE_ACK_RENDER, 1, 1, 50000, &ack) && ack != ~0u;
 				if (!ok) wr(FORCEWAKE_RENDER, 0x10000);
 			}
-			if (!ok) wr(gt + FORCEWAKE_GT, 0x10000);
+			if (!ok && (g ? true : (xeFwGetFullUndo(refs) & kXeFwSleepGt))) wr(gt + FORCEWAKE_GT, 0x10000);
 		}
 		if (ok) fwCount[g]++;
 	} else if (fwCount[g] && !--fwCount[g]) {
-		if (!gt) {
+		const unsigned w = g ? kXeFwSleepGt : xeFwPutFull({ fwCount[g], fwGtOnly });
+		if (w & kXeFwSleepRender) {
 			wr(FORCEWAKE_RENDER, 0x10000);
 			if (!waitFor(FORCEWAKE_ACK_RENDER, 1, 0, 50000, &ack)) { ok = false; dom = "render"; }
 		}
-		wr(gt + FORCEWAKE_GT, 0x10000);
-		if (!waitFor(gt + FORCEWAKE_ACK_GT_MTL, 1, 0, 50000, &ack)) ok = false;
+		if (w & kXeFwSleepGt) {
+			wr(gt + FORCEWAKE_GT, 0x10000);
+			if (!waitFor(gt + FORCEWAKE_ACK_GT_MTL, 1, 0, 50000, &ack)) ok = false;
+		}
 	}
 	IOLockUnlock(gFwLock);
 	if (!ok) say("%sforcewake %s (%s): no ack (0x%08x)\n", gt ? "media " : "", on ? "on" : "off", dom, ack);
+	return ok;
+}
+
+// presentcost: the GT domain of the primary GT alone, for the L2 flush with debug.intelxe.l2flush_fw 1, as Linux's
+// xe_device_l2_flush takes XE_FW_GT (xe_device.c:1224). Counted in fwGtOnly beside forcewake's fwCount[0], under the
+// same lock: the GT domain stays awake while either holds it, render only for fwCount[0] (xe_l2flush.h).
+bool IntelXe::forcewakeGt(bool on) {
+	uint32_t ack = 0;
+	bool ok = true;
+	IOLockLock(gFwLock);
+	if (on) {
+		if (xeFwGetGt({ fwCount[0], fwGtOnly }) & kXeFwWakeGt) {
+			wr(FORCEWAKE_GT, 0x10001);
+			ok = waitFor(FORCEWAKE_ACK_GT_MTL, 1, 1, 50000, &ack) && ack != ~0u;
+			if (!ok) wr(FORCEWAKE_GT, 0x10000);
+		}
+		if (ok) fwGtOnly++;
+	} else if (fwGtOnly) {
+		fwGtOnly--;
+		if (xeFwPutGt({ fwCount[0], fwGtOnly }) & kXeFwSleepGt) {
+			wr(FORCEWAKE_GT, 0x10000);
+			if (!waitFor(FORCEWAKE_ACK_GT_MTL, 1, 0, 50000, &ack)) ok = false;
+		}
+	}
+	IOLockUnlock(gFwLock);
+	if (!ok) say("forcewake %s (GT alone): no ack (0x%08x)\n", on ? "on" : "off", ack);
 	return ok;
 }
 
@@ -1959,6 +2154,85 @@ uint32_t ggttRecCount() {   // GGTT mappings of system memory IntelXe keeps (rew
 	return n;
 }
 
+// ggttwa: every CPU write of a GGTT entry, IntelXe's and IntelXeFB's ("intelxeGgttPteWriter"), goes through
+// ggttPteWrite, which counts it for Wa_22019338487 (xe_ggttwa.h; Linux xe_ggtt_set_pte_and_flush, xe_ggtt.c:247-251) and
+// after every 1100th writes 0 to the primary GT's GMD_ID (graphics 20.01; xe_ggtt.c:184-215), so the gunit completes the
+// entry writes before it lets more through. One counter for the one GGTT, under gGgttWaLock, a spinlock taken around
+// each entry write and its count (IntelXe maps under gGgttLock, ggttClear and IntelXeFB under their own locks: this is
+// the one place they all pass, as Linux's ggtt->lock). The rule comes from GMD_ID, read through the same BAR0 mapping at
+// the first write that finds the card answering (all ones: not yet); before that, writes are counted without a dummy
+// write. regs: the caller's BAR0 mapping (IntelXe's bar0 or IntelXeFB's own; both uncached, so the dummy write stays
+// after the entry write).
+static IOSimpleLock *gGgttWaLock;
+static XeGgttWaRule gGgttWaRule;
+static bool gGgttWaRuleRead;
+static uint32_t gGgttWaGmd[2];          // the GMD_ID values the rule came from (graphics, media)
+static XeGgttWaCount gGgttWaCnt;
+static uint64_t gGgttWaFbWrites;        // of gGgttWaCnt.writes, IntelXeFB's
+static void ggttPteWriteLocked(volatile uint8_t *regs, uint32_t ggtt, uint64_t pte) {
+	if (!gGgttWaRuleRead) {
+		const uint32_t g = *reinterpret_cast<volatile uint32_t *>(regs + kXeGgttWaGmdId);
+		const uint32_t m = *reinterpret_cast<volatile uint32_t *>(regs + kXeGgttWaMediaGt + kXeGgttWaGmdId);
+		if (g && g != ~0u) {
+			auto ver = [](uint32_t v) { return (v >> 22) * 100 + ((v >> 14) & 0xff); };
+			const bool mediaGt = m && m != ~0u && ver(m) >= 1300;
+			gGgttWaRule = xeGgttWaRule(ver(g), mediaGt ? ver(m) : 0, m & 0x3f, mediaGt, false);
+			gGgttWaGmd[0] = g;
+			gGgttWaGmd[1] = m;
+			gGgttWaRuleRead = true;
+		}
+	}
+	*reinterpret_cast<volatile uint64_t *>(regs + 0x800000 + (uint64_t)(ggtt >> 12) * 8) = pte;
+	if (xeGgttWaTick(&gGgttWaCnt, gGgttWa ? gGgttWaRule.every : 0))
+		*reinterpret_cast<volatile uint32_t *>(regs + gGgttWaRule.gtBase + kXeGgttWaGmdId) = 0;
+}
+static void ggttPteWrite(volatile uint8_t *regs, uint32_t ggtt, uint64_t pte) {
+	if (!gGgttWaLock) {   // never: allocated at kext start
+		*reinterpret_cast<volatile uint64_t *>(regs + 0x800000 + (uint64_t)(ggtt >> 12) * 8) = pte;
+		return;
+	}
+	const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gGgttWaLock);
+	ggttPteWriteLocked(regs, ggtt, pte);
+	IOSimpleLockUnlockEnableInterrupt(gGgttWaLock, is);
+}
+// IntelXeFB's entry writes ("intelxeGgttPteWriter", IntelXeClient.cpp): the same counter, counted apart as well
+void xeGgttPteWriteFb(volatile uint8_t *regs, uint32_t ggtt, uint64_t pte) {
+	if (!gGgttWaLock) return ggttPteWrite(regs, ggtt, pte);
+	const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gGgttWaLock);
+	ggttPteWriteLocked(regs, ggtt, pte);
+	gGgttWaFbWrites++;
+	IOSimpleLockUnlockEnableInterrupt(gGgttWaLock, is);
+}
+bool xeGgttWaInit() {
+	if (!gGgttWaLock) gGgttWaLock = IOSimpleLockAlloc();
+	return gGgttWaLock != nullptr;
+}
+void xeGgttWaFini() {
+	if (gGgttWaLock) IOSimpleLockFree(gGgttWaLock);
+	gGgttWaLock = nullptr;
+}
+// The debug.intelxe.stats line
+int xeGgttWaString(char *out, size_t len) {
+	XeGgttWaRule r = {};
+	XeGgttWaCount c = {};
+	uint64_t fb = 0;
+	bool read = false;
+	uint32_t g = 0;
+	if (gGgttWaLock) {
+		const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gGgttWaLock);
+		r = gGgttWaRule;
+		c = gGgttWaCnt;
+		fb = gGgttWaFbWrites;
+		read = gGgttWaRuleRead;
+		g = gGgttWaGmd[0];
+		IOSimpleLockUnlockEnableInterrupt(gGgttWaLock, is);
+	}
+	return snprintf(out, len, "GGTT Wa_22019338487 (debug.intelxe.ggtt_wa %d): %s (GMD_ID 0x%08x); entry writes %llu "
+		"(IntelXeFB %llu), dummy GMD_ID writes %llu, count %u\n", gGgttWa, !read ? "GMD_ID not read yet" : !r.every
+		? "not this IP" : r.gtBase ? "media GT, every 63" : "primary GT, every 1100", g, (unsigned long long)c.writes,
+		(unsigned long long)fb, (unsigned long long)c.dummies, c.count);
+}
+
 // GGTT PTEs live at BAR0 + 8 MB (xe_ggtt_init_early), 8 bytes per 4 KB page: device address | PRESENT, PAT index 2 (Xe2
 // WB, 2-way coherent: XE_CACHE_WB) in bits 52/53 (xelpg_ggtt_pte_flags). Then the MMIO GGTT TLB invalidation that
 // send_tlb_inval_ggtt uses on graphics 20 while GuC is not running (on the given GT's registers).
@@ -2091,8 +2365,9 @@ void IntelXe::ggttInvalidate(uint32_t gt) {
 // out again, as ggtt_node_remove -> xe_ggtt_invalidate does for an XE_BO_FLAG_GGTT_INVALIDATE BO (an LRC); not with
 // gResLock held (the callers drop it first).
 void IntelXe::ggttClear(uint32_t ggtt, uint32_t len, uint32_t gt) {
-	volatile uint64_t *gsm = reinterpret_cast<volatile uint64_t *>(bar0->getVirtualAddress() + 0x800000);
-	for (uint32_t off = 0; off < len; off += 4096) gsm[(ggtt + off) >> 12] = 0;
+	volatile uint8_t *regs = reinterpret_cast<volatile uint8_t *>(bar0->getVirtualAddress());
+	volatile uint64_t *gsm = reinterpret_cast<volatile uint64_t *>(regs + 0x800000);
+	for (uint32_t off = 0; off < len; off += 4096) ggttPteWrite(regs, ggtt + off, 0);
 	(void)gsm[ggtt >> 12];
 	xeGgttInvalWait(xeGgttInvalidate(gt));
 	if (!gGgttLock) return;
@@ -2524,9 +2799,11 @@ void IntelXe::forcewakeRestore() {
 	IOLockLock(gFwLock);
 	uint32_t ack = 0;
 	bool ok = true;
-	if (fwCount[0]) {
+	if (fwCount[0] || fwGtOnly) {   // presentcost: a GT-only reference (forcewakeGt) holds the GT domain alone
 		wr(FORCEWAKE_GT, 0x10001);
 		ok = waitFor(FORCEWAKE_ACK_GT_MTL, 1, 1, 50000, &ack) && ok;
+	}
+	if (fwCount[0]) {
 		wr(FORCEWAKE_RENDER, 0x10001);
 		ok = waitFor(FORCEWAKE_ACK_RENDER, 1, 1, 50000, &ack) && ok;
 	}
@@ -3179,6 +3456,7 @@ int IntelXe::ctSend(const uint32_t *action, uint32_t len, uint32_t gt, bool requ
 	h.fence[h.next % 64] = (uint16_t)f;
 	h.action[h.next % 64] = (uint16_t)action[0];
 	h.next++;
+	xeDiagH2g(gi, action, len);   // catdiag: scheduling H2Gs for the CAT dump's timeline (xe_core.cpp)
 	IOLockUnlock(gH2gLock[gi]);
 	return 0;
 }
@@ -3476,7 +3754,8 @@ int IntelXe::firstBatchSetupOnly() {
 	// Engines: RCS0, BCS0 (BCS8 is Linux's USM reserve) and the CCS instances XEHP_FUSE4 CCS_EN_MASK leaves on of those
 	// the platform's engine mask has (read_compute_fuses_from_reg), then hw_engine_setup_default_state +
 	// xe_hw_engine_enable_ring for each, before the GuC load as in xe_gt_init.
-	uint32_t ccs = (rd(0x9114) >> 16) & 0xf & xePlatformEngines(gXePlat, XE_HW_ENGINE_CCS0, 4);
+	gFuse4 = rd(0x9114);   // XEHP_FUSE4: CCS_EN_MASK 19:16, CFEG_WMTP_DISABLE 20 (waaudit: lrc_setup, xe_waaudit.h)
+	uint32_t ccs = (gFuse4 >> 16) & 0xf & xePlatformEngines(gXePlat, XE_HW_ENGINE_CCS0, 4);
 	gNumEngines = 0;
 	gEngines[gNumEngines++] = {0, 0, 0, 0, 0x2000, 0x4000, 0x2000};       // RENDER: PPHWSP + 3 pages
 	gEngines[gNumEngines++] = {1, 0, 0, 3, 0x22000, 0x2000, hwspOff};      // COPY: PPHWSP + 1 page
@@ -3698,7 +3977,7 @@ int IntelXe::vramTest() {
 	volatile uint32_t *cpu = v + dpa / 4;
 	cpu[0] = 0;
 	asm volatile("sfence" : : : "memory");
-	reinterpret_cast<volatile uint64_t *>(bar0->getVirtualAddress() + 0x800000)[vramG >> 12] = dpa | 1 | 1ull << 1 | 1ull << 53;
+	ggttPteWrite(reinterpret_cast<volatile uint8_t *>(bar0->getVirtualAddress()), vramG, dpa | 1 | 1ull << 1 | 1ull << 53);
 	wr(PVC_GUC_TLB_INV_DESC1, 1u << 6);
 	wr(PVC_GUC_TLB_INV_DESC0, 1u << 0);
 	auto *target = reinterpret_cast<volatile uint32_t *>(static_cast<uint8_t *>(miscMem->getBytesNoCopy()) + targetOff);
@@ -4618,8 +4897,26 @@ bool IntelXe::irqInit() {
 		return false;
 	}
 	workLoop = IOWorkLoop::workLoop();
-	irqSource = workLoop ? IOInterruptEventSource::interruptEventSource(this,
-		[](OSObject *o, IOInterruptEventSource *, int) { static_cast<IntelXe *>(o)->irqHandle(); }, pci, index) : nullptr;
+	// dispatchlat: the plain source by default (as 0.1.7). With -intelxe_irqfilter or NVRAM intelxe-irqfilter=1 (read when
+	// the interrupt is first set up) a filter source, whose filter (xeIrqFilter: debug.intelxe.irq_wake) runs in primary
+	// interrupt context and always lets the handler run on the work loop as before. -intelxe_noirqfilter (the switch of
+	// the first dispatchlat build) wins over both (xe_waitlat.h xeIrqFilterWanted).
+	static int filterWanted = -1;
+	if (filterWanted < 0) {
+		char dummy[8], nv[8];
+		const bool on = intelxeBootArg("IntelXe", "-intelxe_irqfilter", dummy, sizeof(dummy));
+		const bool off = intelxeBootArg("IntelXe", "-intelxe_noirqfilter", dummy, sizeof(dummy));
+		const bool nvSet = guardNvRead("intelxe-irqfilter", nv, sizeof nv);
+		filterWanted = xeIrqFilterWanted(on, off, nvSet ? nv : nullptr) ? 1 : 0;
+		say("interrupt source: %s\n", filterWanted ? "filter (-intelxe_irqfilter / intelxe-irqfilter=1)" :
+			off && (on || nvSet) ? "plain (-intelxe_noirqfilter)" : "plain (default)");
+	}
+	const bool filter = filterWanted == 1;
+	const IOInterruptEventSource::Action act = [](OSObject *o, IOInterruptEventSource *, int) { static_cast<IntelXe *>(o)->irqHandle(); };
+	if (workLoop && filter)
+		irqSource = IOFilterInterruptEventSource::filterInterruptEventSource(this, act,
+			[](OSObject *, IOFilterInterruptEventSource *) -> bool { xeIrqFilter(); return true; }, pci, index);
+	else irqSource = workLoop ? IOInterruptEventSource::interruptEventSource(this, act, pci, index) : nullptr;
 	if (!irqSource || workLoop->addEventSource(irqSource) != kIOReturnSuccess) {
 		OSSafeReleaseNULL(irqSource);
 		OSSafeReleaseNULL(workLoop);
@@ -4627,6 +4924,8 @@ bool IntelXe::irqInit() {
 		return false;
 	}
 	irqOn = true;
+	gIrqFilterOn = filter;
+	if (gIrqWake && !filter) say("irq_wake 1 has no effect: the interrupt has the plain source\n");
 	irqSource->enable();
 	wr(DG1_MSTR_TILE_INTR, 1u << 31);
 	(void)rd(DG1_MSTR_TILE_INTR);
@@ -4764,6 +5063,7 @@ kern_return_t IntelXe_stop(kmod_info_t *, void *);
 kern_return_t IntelXe_start(kmod_info_t *, void *) {
 	bool ok = true;
 	for (IOLock **l : kLocks) ok = (*l = IOLockAlloc()) && ok;
+	ok = xeGgttWaInit() && ok;
 	if (ok && xeCoreInit()) return KERN_SUCCESS;
 	IntelXe_stop(nullptr, nullptr);
 	return KERN_FAILURE;
@@ -4772,6 +5072,7 @@ kern_return_t IntelXe_stop(kmod_info_t *, void *) {
 	if (gDev) return KERN_FAILURE;
 	if (!xeFdFini()) return KERN_FAILURE;   // rb7t: an object fd is still open (its d_close is ours to answer)
 	xeCoreFini();
+	xeGgttWaFini();
 	for (IOLock **l : kLocks)
 		if (*l) {
 			IOLockFree(*l);

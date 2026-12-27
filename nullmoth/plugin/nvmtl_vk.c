@@ -1028,7 +1028,7 @@ static int nvmtl_vk_initialize(void)
     if (er != VK_SUCCESS || !n) {
         nvlog("vk: zero physical devices through this ICD — vkEnumeratePhysicalDevices -> VkResult %d, count %u, in %s (uid %u euid %u): %s",
               (int)er, n, getprogname(), (unsigned)getuid(), (unsigned)geteuid(),
-              er != VK_SUCCESS ? "the ENUMERATION failed, so NVK could not reach the device (not an absent GPU)"
+              er != VK_SUCCESS ? "the enumeration FAILED, so the driver could not reach the device (not an absent GPU)"
                                : "the enumeration SUCCEEDED and found no device through this ICD");
         return -1; }
     nvlog("vk: pdev %u physical device(s) through this ICD (VkResult %d)", n, (int)er);
@@ -9195,10 +9195,25 @@ static unsigned nvmtl_fence_cap(void)
         nvlog("vk: submit fences recycled (keep <= %d, NVMTL_FENCE_KEEP=%s)", cap, e ? e : "unset"); }
     return (unsigned)cap;
 }
+/* dispatchlat NVMTL_FENCE_RESET_LATE=1 (A/B, default 0): a signalled fence is kept as it is ("spent") and reset only
+   after its command buffer's completion has been published (nvmtl_vk_fence_reset_spent, from nvmtlFinishCallbacks
+   after the broadcast): vkResetFences is a DRM_IOCTL_SYNCOBJ_RESET into IntelXe.kext, one ioctl that otherwise sits
+   between the fence wait's return and the waiter's wake-up on every command buffer. A get that finds no reset fence
+   resets a spent one itself. Spent and reset fences share the NVMTL_FENCE_KEEP cap. */
+static VkFence g_fence_spent[NVMTL_FENCE_KEEP]; static unsigned g_nfence_spent;
+static int nvmtl_fence_reset_late_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("NVMTL_FENCE_RESET_LATE"); on = e && e[0] == '1';
+        if (on) nvlog("vk: submit fences are reset after the completion is published (NVMTL_FENCE_RESET_LATE=1)"); }
+    return on;
+}
 static VkFence nvmtl_fence_get(VkResult *r)
 {
-    VkFence f = VK_NULL_HANDLE;
-    if (nvmtl_fence_cap()) { pthread_mutex_lock(&g_fence_lock); if (g_nfence_keep) f = g_fence_keep[--g_nfence_keep]; pthread_mutex_unlock(&g_fence_lock); }
+    VkFence f = VK_NULL_HANDLE, spent = VK_NULL_HANDLE;
+    if (nvmtl_fence_cap()) { pthread_mutex_lock(&g_fence_lock); if (g_nfence_keep) f = g_fence_keep[--g_nfence_keep];
+                             else if (g_nfence_spent) spent = g_fence_spent[--g_nfence_spent]; pthread_mutex_unlock(&g_fence_lock); }
+    if (spent) { if (pvkResetFences(g_dev, 1, &spent) == VK_SUCCESS) f = spent; else pvkDestroyFence(g_dev, spent, NULL); }
     if (f) {
         if (nvmtl_reuse_check() && pvkWaitForFences(g_dev, 1, &f, VK_TRUE, 0) != VK_TIMEOUT) nvmtl_reuse_flag("fence (not reset)", 0, 0);
         *r = VK_SUCCESS; return f; }
@@ -9210,12 +9225,36 @@ static VkFence nvmtl_fence_get(VkResult *r)
 static void nvmtl_fence_put(VkFence f)
 {
     if (!f) return;
+    if (nvmtl_fence_cap() && nvmtl_fence_reset_late_on()) {
+        pthread_mutex_lock(&g_fence_lock);
+        if (g_nfence_keep + g_nfence_spent < nvmtl_fence_cap()) { g_fence_spent[g_nfence_spent++] = f; f = VK_NULL_HANDLE; }
+        pthread_mutex_unlock(&g_fence_lock);
+        if (!f) return;
+    }
     if (nvmtl_fence_cap() && pvkResetFences(g_dev, 1, &f) == VK_SUCCESS) {
         pthread_mutex_lock(&g_fence_lock);
         if (g_nfence_keep < nvmtl_fence_cap()) { g_fence_keep[g_nfence_keep++] = f; f = VK_NULL_HANDLE; }
         pthread_mutex_unlock(&g_fence_lock);
     }
     if (f) pvkDestroyFence(g_dev, f, NULL);
+}
+// NVMTL_FENCE_RESET_LATE: the spent fences reset and kept (one vkResetFences), off the completion's path
+void nvmtl_vk_fence_reset_spent(void)
+{
+    if (!nvmtl_fence_reset_late_on() || g_state != 1) return;
+    VkFence v[NVMTL_FENCE_KEEP]; unsigned n = 0;
+    pthread_mutex_lock(&g_fence_lock);
+    if (g_nfence_spent) { n = g_nfence_spent; memcpy(v, g_fence_spent, n * sizeof *v); g_nfence_spent = 0; }
+    pthread_mutex_unlock(&g_fence_lock);
+    if (!n) return;
+    const int ok = pvkResetFences(g_dev, n, v) == VK_SUCCESS;
+    unsigned k = 0;
+    if (ok) {
+        pthread_mutex_lock(&g_fence_lock);
+        while (k < n && g_nfence_keep < nvmtl_fence_cap()) g_fence_keep[g_nfence_keep++] = v[k++];
+        pthread_mutex_unlock(&g_fence_lock);
+    }
+    for (; k < n; k++) pvkDestroyFence(g_dev, v[k], NULL);   // a failed reset: destroyed, never reused
 }
 /* ---- implicit IOSurface sync (IntelXe.kext surface fences, uapi/intelxe_drm.h; Mesa anv_nvmtl_surface.c) -------------------
    Apple's drivers order a compositor's GPU read of an IOSurface after the producer's GPU write in the kernel, and
@@ -10046,11 +10085,22 @@ static int nvmtl_surfin_ordered_on(void)
     if (on < 0) { const char *e = getenv("NVMTL_SURFIN_ORDERED"); on = !(e && e[0] == '0'); nvlog("ordered surface-in %s (NVMTL_SURFIN_ORDERED=%s)", on ? "on" : "off", e ? e : "unset"); }
     return on;
 }
+// A buffer-to-image copy into a multisample image is not valid Vulkan, and the copy engine raises an error for it that
+// the GPU firmware may not recover from. Metal has no such upload either, so the request is refused and named
+// (nullmoth 3.0, cb6029b; here also on the imported-page and isync uploads, which copy a buffer into the image too).
+static int nvmtl_copy_into_multisample(const char *who, const nvk_image *img)
+{
+    if (!img || img->samples <= 1) return 0;
+    static _Atomic int said;
+    if (atomic_fetch_add(&said, 1) < 8) nvlog("%s: %ux%u image has %u samples - a buffer is not copied into a multisample image, refused", who, img->w, img->h, img->samples);
+    return 1;
+}
 // The upload half of nvmtl_vk_image_write_host, from pages the caller has imported already: off is the image's first row
 // inside hb (an IOSurface plane's offset in its allocation). NVMTLObjects.m keeps one import per IOSurface across uploads
 // (nvmtl_surfimp_get), so a window that changes every frame no longer pays a VM_BIND plus a page wiring per upload.
 int nvmtl_vk_image_write_host_buf(nvk_queue *q, nvk_image *img, nvk_buffer *hb, size_t off, size_t row_bytes)
 {
+    if (nvmtl_copy_into_multisample("image_write_host_buf", img)) return -1;
     const size_t bpp = img->bpp ? img->bpp : 4;
     // bufferRowLength counts texels, so the row pitch has to be a whole number of them
     if (!nvmtl_host_rows_fit(img, hb, off, row_bytes)) return -1;
@@ -10074,6 +10124,7 @@ int nvmtl_vk_image_write_host_buf(nvk_queue *q, nvk_image *img, nvk_buffer *hb, 
 }
 int nvmtl_vk_image_write_host(nvk_queue *q, nvk_image *img, void *base, size_t row_bytes, size_t bytes)
 {
+    if (nvmtl_copy_into_multisample("image_write_host", img)) return -1;
     const size_t bpp = img->bpp ? img->bpp : 4;
     if (img->bw > 1 || img->bh > 1 || !row_bytes || row_bytes % bpp || row_bytes < (size_t)img->w * bpp) return -1;
     if (g_host_align) bytes = (bytes + g_host_align - 1) & ~(g_host_align - 1);
@@ -10086,6 +10137,7 @@ int nvmtl_vk_image_write_host(nvk_queue *q, nvk_image *img, void *base, size_t r
 }
 int nvmtl_vk_image_write(nvk_queue *q, nvk_image *img, const void *src, size_t row_bytes)
 {
+    if (nvmtl_copy_into_multisample("image_write", img)) return -1;
     const size_t bpp = img->bpp ? img->bpp : 4;
     const uint32_t cols = nvmtl_blocks(img->w, img->bw), rows = nvmtl_blocks(img->h, img->bh);
     if (row_bytes < (size_t)cols * bpp) { nvlog("image_write: bytesPerRow %zu < %u blocks * %zu B", row_bytes, cols, bpp); return -1; }
@@ -10519,6 +10571,7 @@ void nvmtl_vk_asyncup_reap(void)
 int nvmtl_vk_image_write_host_buf_isync(nvk_queue *q, nvk_image *img, nvk_buffer *hb, size_t off, size_t row_bytes, uint32_t sid,
                                         void (*rel)(void *), void *ctx)
 {
+    if (nvmtl_copy_into_multisample("image_write_host_buf_isync", img)) return -1;
     if (!nvmtl_vk_isync() || !sid) {
         const int r = nvmtl_vk_image_write_host_buf(q, img, hb, off, row_bytes);
         if (rel) rel(ctx);
@@ -10603,6 +10656,7 @@ int nvmtl_vk_image_write_region_level(nvk_queue *q, nvk_image *img, const void *
 int nvmtl_vk_image_write_region_level_layer(nvk_queue *q, nvk_image *img, const void *src, size_t row_bytes,
                                       uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t level, uint32_t layer)
 {
+    if (nvmtl_copy_into_multisample("image_write_region", img)) return -1;
     if (layer >= (img->layers ? img->layers : 1)) { nvlog("image_write_region: layer %u — this image has %u", layer, img->layers ? img->layers : 1); return -1; }
     { const uint32_t lw = img->w >> level ? img->w >> level : 1, lh = img->h >> level ? img->h >> level : 1;
       if (!w || !h || x > lw || w > lw - x || y > lh || h > lh - y) { nvlog("image_write_region: %ux%u at (%u,%u) is outside %ux%u (level %u)", w, h, x, y, lw, lh, level); return -1; } }
@@ -11728,6 +11782,60 @@ done:
     return rc;
 }
 
+/* yuv422 (upstream 6477073, 10a0b26): decodes packed 4:2:2 rows of `src` (at src_off) into RGBA8 in `dst`, outside a render
+   pass (nvmtl_y422_convert.h). B580: the pipeline is made as the timestamp conversion's above (nvmtl_db_pipeline_flags, so
+   it can be bound in a command buffer of the descriptor-buffer model; upstream's nvmtl_create_compute_pipeline is not in
+   this copy) and a failure is latched and logged once. */
+#include "nvmtl_y422_convert.h"
+static pthread_mutex_t g_y422_lock = PTHREAD_MUTEX_INITIALIZER;
+static VkPipeline g_y422_pipeline;
+static VkPipelineLayout g_y422_layout;
+static int g_y422_failed;
+static int nvmtl_y422_init(void)
+{
+    int rc = -1;
+    pthread_mutex_lock(&g_y422_lock);
+    if (g_y422_pipeline) { rc = 0; goto done; }
+    if (g_y422_failed) goto done;
+    VkShaderModule mod = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo sm = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof nvmtl_y422_convert_spv, nvmtl_y422_convert_spv };
+    if (pvkCreateShaderModule(g_dev, &sm, NULL, &mod) != VK_SUCCESS) { g_y422_failed = 1; nvlog("vk: 4:2:2 conversion shader module FAILED"); goto done; }
+    VkPushConstantRange push = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(nvmtl_y422_convert_args) };
+    VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &push };
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    if (pvkCreatePipelineLayout(g_dev, &li, NULL, &layout) == VK_SUCCESS) {
+        VkPipelineShaderStageCreateInfo stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0,
+                                                 VK_SHADER_STAGE_COMPUTE_BIT, mod, "main", NULL };
+        VkComputePipelineCreateInfo pi = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, nvmtl_db_pipeline_flags(),
+                                          stage, layout, VK_NULL_HANDLE, -1 };
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        if (pvkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &pi, NULL, &pipeline) == VK_SUCCESS) {
+            g_y422_layout = layout; g_y422_pipeline = pipeline; rc = 0;
+        } else {
+            if (pipeline) pvkDestroyPipeline(g_dev, pipeline, NULL);
+            pvkDestroyPipelineLayout(g_dev, layout, NULL);
+        }
+    }
+    pvkDestroyShaderModule(g_dev, mod, NULL);
+    if (rc) { g_y422_failed = 1; nvlog("vk: 4:2:2 conversion pipeline FAILED"); }
+done:
+    pthread_mutex_unlock(&g_y422_lock);
+    return rc;
+}
+int nvmtl_vk_cmd_y422_convert(nvk_cmdbuf *c, nvk_buffer *src, size_t src_off, size_t pitch, nvk_buffer *dst, uint32_t w, uint32_t h, uint32_t mtl_format)
+{
+    if (!c || !c->cb || c->in_rp || !src || !dst || nvmtl_y422_convert_check(w, h, pitch, src_off, src->size, dst->size) || nvmtl_y422_init()) return -1;
+    const uint64_t sa = nvmtl_vk_buffer_address(src), da = nvmtl_vk_buffer_address(dst);
+    if (!sa || !da) return -1;   /* either buffer without a device address */
+    nvmtl_y422_convert_args a = { sa + src_off, da, w, h, (uint32_t)(pitch / 4u), mtl_format };
+    nvmtl_vk_cmd_barrier(c);
+    pvkCmdBindPipeline(c->cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_y422_pipeline);
+    pvkCmdPushConstants(c->cb, g_y422_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof a, &a);
+    pvkCmdDispatch(c->cb, nvmtl_y422_convert_groups(w, h), 1, 1);
+    nvmtl_vk_cmd_barrier(c);
+    return 0;
+}
+
 /* Whether this device samples GPU timestamps: what -supportsCounterSampling: and -counterSets answer (WebKit offers
    'timestamp-query' only with MTLCounterSamplingPointAtStageBoundary and a timestamp counter set). Decided once. */
 static pthread_once_t g_ts_once = PTHREAD_ONCE_INIT;
@@ -11933,6 +12041,7 @@ int nvmtl_vk_cmd_copy_buffer_to_image_level_layer(nvk_cmdbuf *c, nvk_buffer *b, 
     // barrier below handed NVK a null image and the app crashed in nvk_CmdPipelineBarrier2 (read at 0x520). Refuse the
     // copy and name the texture, so the path that left it without an image can be found from the log.
     if (!nvmtl_copy_has_image("copy_buffer_to_image", img)) return -1;
+    if (nvmtl_copy_into_multisample("copy_buffer_to_image", img)) return -1;
     if (level >= (img->mips ? img->mips : 1)) { nvlog("copy_buffer_to_image: level %u — this image has %u", level, img->mips ? img->mips : 1); return -1; }
     const uint32_t lw = nvmtl_lvl(img->w, level), lh = nvmtl_lvl(img->h, level);
     const uint32_t bpp = g_copy_bpp_override ? g_copy_bpp_override : (img->bpp ? img->bpp : 4);

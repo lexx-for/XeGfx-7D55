@@ -13,7 +13,7 @@ Kaynak ağaçlar / source trees: linux: torvalds/linux abf8c33470f7 (7.3.0, 2026
 ## Platformlar / platforms
 
 - **Xe2 dGPU: Battlemage Arc B580** — BMG-G21 8086:E20B; graphics 20.01, media 13.01, display 14.01. The development and measurement device. media-driver device IDs (media_softlet/linux/xe2_hpm/ddi/media_sysinfo_bmg.cpp): 0xe202, 0xe20b, 0xe20c, 0xe20d, 0xe210, 0xe211, 0xe212, 0xe216, 0xe220, 0xe221, 0xe222, 0xe223.
-- **Xe2 dGPU: Battlemage B570, Pro B50/B60/B70 and the other BMG IDs** — the other IDs of Linux INTEL_BMG_IDS (kernel/IntelXe/xe_probe_ids.inc kIdsBMG: E202-E223): B570 = 8086:E20C, Pro B60 = 8086:E211, Pro B50 = 8086:E212 (BMG-G21), Pro B70 = 8086:E223 (BMG-G31; Intel product pages). IntelXe.kext attaches to 8086:E20B, since 0.1.4 to 8086:E20C, and since 2026-11-13 to 8086:E211 and E212 (kernel/IntelXe/build.py IOPCIMatch; all three untested on hardware); to BMG-G31 only with the tester boot-arg -intelxe_allow_g31. media-driver device IDs (media_softlet/linux/xe2_hpm/ddi/media_sysinfo_bmg.cpp): 0xe202, 0xe20b, 0xe20c, 0xe20d, 0xe210, 0xe211, 0xe212, 0xe216, 0xe220, 0xe221, 0xe222, 0xe223.
+- **Xe2 dGPU: Battlemage B570, Pro B50/B60/B70 and the other BMG IDs** — the other IDs of Linux INTEL_BMG_IDS (kernel/IntelXe/xe_probe_ids.inc kIdsBMG: E202-E223): B570 = 8086:E20C, Pro B60 = 8086:E211, Pro B50 = 8086:E212 (BMG-G21), Pro B70 = 8086:E223 (BMG-G31; Intel product pages). IntelXe.kext attaches to 8086:E20B, since 0.1.4 to 8086:E20C (reported working by a user, issue #1), and since 2026-11-13 to 8086:E211 and E212 (kernel/IntelXe/build.py IOPCIMatch; these two untested on hardware); to BMG-G31 only with the tester boot-arg -intelxe_allow_g31. media-driver device IDs (media_softlet/linux/xe2_hpm/ddi/media_sysinfo_bmg.cpp): 0xe202, 0xe20b, 0xe20c, 0xe20d, 0xe210, 0xe211, 0xe212, 0xe216, 0xe220, 0xe221, 0xe222, 0xe223.
 - **Xe2 iGPU: Lunar Lake** — graphics 20.04 (Xe2_LPG), media 20.00 (Xe2_LPM), display 20.00. media-driver device IDs (media_softlet/linux/xe2_lpm/ddi/media_sysinfo_lnl.cpp): 0x6420, 0x6480, 0x64a0, 0x64b0.
 - **Xe3 iGPU: Panther Lake (and Wildcat Lake)** — graphics 30.0x (Xe3_LPG), media 30.0x (Xe3_LPM), display 30.00 / 30.02. media-driver device IDs (media_softlet/linux/xe3_lpm/ddi/media_sysinfo_ptl.cpp): 0xb080, 0xb081, 0xb082, 0xb083, 0xb084, 0xb086, 0xb08f, 0xb090, 0xb091, 0xb092, 0xb0a0, 0xb0a1, 0xb0a2, 0xb0b0, 0xb0ff, 0xfd80, 0xfd81.
 - **Xe-LPG / LPG+ iGPU: Meteor Lake, Arrow Lake** — graphics 12.70-12.74, media 13.00 (Xe_LPM+), display 14.00. media-driver device IDs (media_softlet/linux/Xe_M_plus/ddi/media_sysinfo_mtl.cpp): 0x7d40, 0x7d41, 0x7d45, 0x7d51, 0x7d60, 0x7d67, 0x7dd1.
@@ -25,7 +25,7 @@ Kaynak ağaçlar / source trees: linux: torvalds/linux abf8c33470f7 (7.3.0, 2026
 | Platform | Bizim durum / our status | Kanıt / evidence | Intel | Intel kaynak / source |
 |---|---|---|---|---|
 | Arc B580 | 🟩 works | IntelXe.kext: GuC 70.72.1 + SLPC, HuC 8.2.10, RCS/BCS/CCS x2/VCS x2 through GuC submission, VRAM, xe uAPI; 2026-10-28, docs/devices/b580.md#what-works-on-the-b580 | xe (default driver) | linux xe_pci.c:414 bmg_desc (no require_force_probe), :536 INTEL_BMG_IDS |
-| B570, other BMG | ⬜ not yet | B570 (8086:E20C): matched since 0.1.4 (kernel/IntelXe/build.py IOPCIMatch, PR #2); Pro B60 (E211) and Pro B50 (E212): matched since 2026-11-13; none run on hardware; other BMG-G21 IDs: in the supported descriptor (kernel/IntelXe/xe_platform.cpp), not matched; BMG-G31 (E220-E223, Pro B70 = E223): matched, refused at start unless the tester boot-arg -intelxe_allow_g31 is set | xe (default driver) | linux xe_pci.c:414 bmg_desc, :536 INTEL_BMG_IDS |
+| B570, other BMG | ⬜ not yet | B570 (8086:E20C): matched since 0.1.4 (kernel/IntelXe/build.py IOPCIMatch, PR #2), reported working by a user (issue #1: Metal 3 on 0.1.6/0.1.7, Ryzen 5 5600 + B550), not run by the project; Pro B60 (E211) and Pro B50 (E212): matched since 2026-11-13, not run on hardware; other BMG-G21 IDs: in the supported descriptor (kernel/IntelXe/xe_platform.cpp), not matched; BMG-G31 (E220-E223, Pro B70 = E223): matched, refused at start unless the tester boot-arg -intelxe_allow_g31 is set | xe (default driver) | linux xe_pci.c:414 bmg_desc, :536 INTEL_BMG_IDS |
 | Lunar Lake | ⬜ not yet | no kernel support; described in kernel/IntelXe/xe_platform.cpp (IP versions, firmware, what is missing), refused at start with a log line | xe (default driver) | linux xe_pci.c:399 lnl_desc (no require_force_probe) |
 | Panther Lake | ⬜ not yet | no kernel support; described in kernel/IntelXe/xe_platform.cpp (IP versions, firmware, what is missing), refused at start with a log line | xe (default driver) | linux xe_pci.c:441 ptl_desc (no require_force_probe), :537-538 PTL/WCL IDs |
 | Meteor/Arrow Lake | ⬜ not yet | no kernel support; described in kernel/IntelXe/xe_platform.cpp (IP versions, firmware, what is missing), refused at start with a log line | xe, require_force_probe | linux xe_pci.c:386-388 mtl_desc .require_force_probe = true; :532 ARL IDs use mtl_desc |
@@ -48,7 +48,7 @@ Kaynak ağaçlar / source trees: linux: torvalds/linux abf8c33470f7 (7.3.0, 2026
 
 | Platform | Bizim durum / our status | Kanıt / evidence | Intel | Intel kaynak / source |
 |---|---|---|---|---|
-| Arc B580 | 🟩 works | IntelXeFB: 2560x1440 180 Hz DP, 25 modes, VRR, HW cursor and gamma, link training; one monitor; hot-plug, HDR, DP audio untested; 2026-10-28..30, docs/devices/b580.md (Ekran / Display) | display 14.01 (xe2_hpd) | linux i915/display/intel_display_device.c:1526 gmdid_display_map |
+| Arc B580 | 🟩 works | IntelXeFB: 2560x1440 180 Hz DP, every EDID mode (120 on the test monitor), VRR, HW cursor and gamma, link training; one monitor; hot-plug (cable replug 11 Nov; EDID read again on a long pulse, 0.1.8); HDR, DP audio untested; 2026-10-28..11-16, docs/devices/b580.md (Ekran / Display) | display 14.01 (xe2_hpd) | linux i915/display/intel_display_device.c:1526 gmdid_display_map |
 | B570, other BMG | ⬜ not yet | — | display 14.01 (xe2_hpd) | linux intel_display_device.c:1526 |
 | Lunar Lake | ⬜ not yet | — | display 20.00 (xe2_lpd) | linux intel_display_device.c:1527 |
 | Panther Lake | ⬜ not yet | — | display 30.00 / WCL 30.02 | linux intel_display_device.c:1528-1529 |
@@ -60,7 +60,7 @@ Kaynak ağaçlar / source trees: linux: torvalds/linux abf8c33470f7 (7.3.0, 2026
 
 | Platform | Bizim durum / our status | Kanıt / evidence | Intel | Intel kaynak / source |
 |---|---|---|---|---|
-| Arc B580 | 🟩 works | Mesa ANV over xemac; Vulkan CTS full run: 3.15 M cases, 1.77 M pass, 84 fail, no hangs; Vulkan Video decode and encode; 2026-11-04, data/cts/runs.json | ANV; Vulkan Video encode off upstream on Xe2 | mesa include/pci_ids/iris_pci_ids.h:278; anv_physical_device.c:362 hw_video_encode_supported = verx10 <= 125 |
+| Arc B580 | 🟩 works | Mesa ANV over xemac; Vulkan CTS full run: 3.15 M cases, 1.77 M pass, 84 fail, no GPU hangs; Vulkan Video decode and encode; 2026-11-04, data/cts/runs.json | ANV; Vulkan Video encode off upstream on Xe2 | mesa include/pci_ids/iris_pci_ids.h:278; anv_physical_device.c:362 hw_video_encode_supported = verx10 <= 125 |
 | B570, other BMG | ⬜ not yet | — | ANV; Vulkan Video encode off upstream on Xe2 | mesa iris_pci_ids.h:279 (B570); anv_physical_device.c:362 |
 | Lunar Lake | ⬜ not yet | — | ANV; Vulkan Video encode off upstream on Xe2 | mesa iris_pci_ids.h:261; anv_physical_device.c:362 |
 | Panther Lake | ⬜ not yet | — | ANV; Vulkan Video encode off upstream on Xe3 | mesa iris_pci_ids.h:291; anv_physical_device.c:362 |
@@ -72,7 +72,7 @@ Kaynak ağaçlar / source trees: linux: torvalds/linux abf8c33470f7 (7.3.0, 2026
 
 | Platform | Bizim durum / our status | Kanıt / evidence | Intel | Intel kaynak / source |
 |---|---|---|---|---|
-| Arc B580 | 🟩 works | Metal plugin over ANV: WindowServer composites on it; mtl_tests 7/7; Geekbench 7 Metal 95.7k (0.1.4, macOS 26.7.1); 2026-11-09, docs/devices/b580.md | - | Metal is Apple's API; Intel's stack is Linux/Windows |
+| Arc B580 | 🟩 works | Metal plugin over ANV: WindowServer composites on it; mtl_tests 7/7; Geekbench 7 Metal 96.8k-99.5k (0.1.7, macOS 26.7.1); 2026-11-16, docs/devices/b580.md | - | Metal is Apple's API; Intel's stack is Linux/Windows |
 | B570, other BMG | ⬜ not yet | — | - | — |
 | Lunar Lake | ⬜ not yet | — | - | — |
 | Panther Lake | ⬜ not yet | — | - | — |

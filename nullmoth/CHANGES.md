@@ -23,6 +23,23 @@ that the IntelXe stack uses, with our modifications applied.
   limiter). 2.8.1 changed nothing in the plugin or the translator. The fork github.com/HighDelay/nvidia-macos-driver-nvk
   (same licences) audited upstream 2.9 before integrating it; its findings were checked against upstream's code for every
   part taken here (no code of that fork is used). The sections below list what this merge changed.
+- **Merged from upstream 3.0 and 3.1 (2026-11-24, branch `nm31`):** of the 15 non-merge upstream commits between `v2.9`
+  and `v3.1` that touch the plugin and the translator, 8 were taken (5 whole, 3 in part) as a translator and a plugin
+  commit, and 7 were left out: the builds for older macOS floors (790466b, 58678cd, 9af7745, adece63, ccde766; this copy
+  builds for macOS 15 and 26 only, where upstream's own build is unchanged by them), 4:2:2 video textures on by default
+  (de9dbcd; the 4:2:2 feature itself was left out at 2.9) and the RM clock-boost revert (3a59286, which takes back the
+  NVIDIA-only half of 187ca9e). Of the 9 commits touching the kexts this copy has, none was taken: 8 are upstream's
+  NM_ERA builds for macOS 10.11-12, and the boot guard latch (3b7f6c7, #633) fixes NVAccel/NVRMFB reading the start
+  counter after NVRM raised it in the same boot; NMXAccel and NMXAGDC only read that counter and nothing in this stack
+  writes it. 3.0's command-stream fix (74ffafe: NVK's push/upload chunks no longer GPU-cached) and 3.1's wide-load split
+  (9a1fdcc, 89e94f8's NAK part) are NVK and NAK patches, outside these directories. The sections below list what this
+  merge changed.
+- **4:2:2 video textures from upstream (2026-11-29, branch `yuv422`):** the feature left out at 2.9 and its default-on
+  commit left out at 3.1 were taken: upstream's 29a183c (GBGR422 / BGRG422 as decoded RGBA8), 6477073 (the GPU conversion
+  pass for buffer-to-texture blits, IOSurface-backed video textures), 10a0b26 (overflow-checked bounds of that pass) and
+  the plugin part of e09445e (on by default, `NVMTL_YUV422=0` turns them off). Upstream has rewritten its history since
+  the 3.1 merge: e09445e is the commit the 3.1 entry above names de9dbcd, and the other hashes there no longer resolve either
+  (cb6029b is now 71aa2a2, b197372 566190b). The plugin section below lists what was adapted.
 - **Our work:** one commit on a local branch `b580` (`428ca50`, "NMXAccel for the Arc B580: class-name header, no NVIDIA headers, B580-only personality"), plus working-tree changes made 2026-10-28/30. Both are included here; the repository history records each installed state.
 - **Recorded diff:** `b580-changes-vs-6e37546.diff` is the diff of these directories against the base commit as it
   stood on 2026-10-30, with the names of that time (the stack was renamed from B580 to IntelXe on 2026-11-05). It is a
@@ -98,6 +115,25 @@ Note: `kexts/NVRM/accel/iofam/`, `kexts/NVRM/accel/re/` and `kexts/NVRMAGDC/Appl
   `nmxScanout` op 4, NMXScanout version 4; host test `tests/nmx_vbldue_test.cpp`), and if the frame is still running
   then it calls IntelXe.kext's `intelxeDispBoost` once (as i915's `intel_display_rps_boost_after_vblank`). Counters
   `debug.nmxaccel_vbl_miss`, `_vbl_due`, `_vbl_nophase`, `_vbl_unknown`, `_vbl_boost_fail`.
+- **Present stages (0.1.8, wake60):** `debug.nmxaccel_present_us` prints each stage of a presented frame in us (n, avg,
+  max): the gap between presents, the worker's start, the wait for the GPU work, the L2 write-back, armed -> on the
+  panel, the worker's hop after it, and the whole; any write resets it (`nmx_present_stats.h`, new; host test
+  `tests/nmx_present_stats_test.cpp`). It only measures: nothing changes how frames are paced.
+- **VRR words of a transaction completion (vrrpace, untested on hardware, off by default):** `debug.nmxaccel_vrr_txn=1`
+  writes the last VRR time stamp IntelXeFB gave for the head (frame start, earliest and latest next frame) into a
+  completing transaction's notification words 4, 6 and 7 (+0x178, +0x188, +0x190), the slots CoreDisplay's
+  TransactionPerformed handler reads like a stamp (`Display::SetVBLInfo`); left 0, every completion set its VBL info to
+  (0, 0). `=2` also gives word 3, the completion time WindowServer reports as the present time, the frame start instead
+  of the time of the completion. IntelXeFB's stamps marked for the accelerator only (sixth word bit 0,
+  `debug.intelxefb_vrr_stamp=3`) are kept and not reported to the display pipe. Counters `debug.nmxaccel_vrr_txn_filled`,
+  `_vrr_txn_stale` (`nmx_vrr_txn.h`, new; host test `tests/nmx_vrr_txn_test.cpp`).
+- **Present cost (presentcost, untested on hardware, off by default):** `debug.nmxaccel_finish_direct=1` (boot-arg
+  `nmxfindirect=1`, NVRAM `nmx-finish-direct=1`) finishes a frame on IntelXeFB's VBL thread when its flip is on the
+  panel and no frame is queued behind it, instead of waking the present worker for it (the "finish" stage of
+  `debug.nmxaccel_present_us`); late, aborted and home completions, and any frame with one queued behind it, still go
+  to the worker (`nmx_finish_route.h`, new; host test `tests/nmx_finish_route_test.cpp`). Counter
+  `debug.nmxaccel_finish_direct_frames`. The queue depth stays 0 by default: depth 2 completes a transaction before its
+  flip is on the panel, so CoreDisplay reuses a surface whose scan-out buffer is still being scanned (the 6 Nov tearing).
 - **`iofam/IOAccelSurface.h`, `iofam/IOAccelLegacySurface.h`:** one line each. `submitCopyForward` and `set_shape_backing_length_ext` return `IOReturn` (not `void`), which matches the family and lets the override report a result.
 
 ### NMXAGDC (`kexts/NVRMAGDC/nvrm-agdc.cpp`, `nvrm-agdc-k5.h`, `Info-NMX-IntelXe.plist`)
@@ -249,6 +285,100 @@ Note: `kexts/NVRM/accel/iofam/`, `kexts/NVRM/accel/re/` and `kexts/NVRMAGDC/Appl
     function-constant variants as specializations of one module, and upstream's join can hold a foreground request up
     to 60 s).
 
+- **nullmoth 3.0/3.1 merge, plugin part:**
+  - a buffer is never copied into a multisample image: the copy is refused and named in the log (cb6029b; here also on
+    the imported-page and isync uploads, which copy a buffer into the image as well);
+  - a device refused before `[super initWithAcceleratorPort:]` keeps its uninitialized object instead of returning nil
+    (ARC freed it and `_MTLDevice`'s dealloc released a NULL dispatch queue inside `MTLCopyAllDevices`), and a program
+    built before the macOS 11 SDK, which `kern.osproductversion` answers "10.16", gets its version from
+    `kern.osrelease` (`nvmtl_os_major.h`, 459338a, #571; upstream's multi-GPU card refusal is not in this copy);
+  - WindowServer's commit marks each IOSurface plane once per command buffer (605d63a, #566; in this copy the one answer
+    also decides each texture's demotion to copy-out);
+  - the grid-only scan of a compute kernel is kept per AIR text and kernel name (b197372, #568: VideoToolbox's
+    pixel-transfer session builds a pipeline per frame);
+  - `nvmtl_needs_visible_link` keeps the translator's definite answer per AIR text (187ca9e, #567: System Settings >
+    Displays); `nvmtl_needs_visible_link_once` keeps its own cache. 187ca9e's per-process RM clock boost (reverted
+    upstream by 3a59286) is not carried.
+
+- **4:2:2 video textures (yuv422; upstream 29a183c, 6477073, 10a0b26, e09445e; Photo Booth #568 upstream):**
+  `MTLPixelFormatGBGR422` (240) and `BGRG422` (241), the formats CoreVideo gives camera frames ('2vuy', 'yuvs') to Metal
+  in, were refused (nil), and a camera preview stayed black. As upstream, such a texture is a full-width
+  `VK_FORMAT_R8G8B8A8_UNORM` image holding what Metal's sampler returns (R = Cr, G = Y, B = Cb, alpha 1; a pixel's chroma
+  is 3/4 of its own pair's and 1/4 of the neighbouring pair's on its side, as measured on Apple GPUs), with the packed
+  bytes kept beside it (`nvmtl_yuv422.h`): `replaceRegion` writes whole pairs and redecodes the rows, `getBytes` gives the
+  packed bytes back, `copyFromBuffer:toTexture:` (whole-width rows of level 0) runs a compute pass
+  (`nvmtl_y422_convert.h`, `nvmtl_y422_pixel.inc`, `nvmtl_y422_convert.comp`) into a scratch image then the ordinary copy,
+  and a texture over an IOSurface plane is decoded by the CPU at creation and again whenever the surface's seed moves.
+  2D, one level, even width, sampled only: render-target or shader-write descriptors, texture-to-texture and
+  texture-to-buffer blits and mipmap generation are refused with a log line. On by default; `NVMTL_YUV422=0` (in
+  `nvrm610.conf`, or with `NVMTL_PROCESS_ENV=1` for one process) turns them off. Not a Vulkan 4:2:2 format: ANV on Xe2
+  has `VK_FORMAT_G8B8G8R8_422_UNORM` / `B8G8R8G8_422_UNORM` (ISL `YCRCB_NORMAL` / `YCRCB_SWAPY`) and the 2- and 3-plane
+  422 formats, but only as `samplerYcbcrConversion` formats, which Vulkan binds as immutable samplers of the descriptor
+  set layout, while Metal pairs any sampler with any texture at run time; and Metal has no biplanar 4:2:2 pixel format
+  (CoreVideo's biplanar 4:2:2 buffers reach Metal as R8 / RG8 planes, already carried). Adapted to this copy:
+  - the switch is `nvmtl_y422_switched_off()` in `nvmtl_yuv422.h`, so the host check tests the rule the plugin runs
+    (upstream's `test_yuv422_default.py` read the source text);
+  - `nvmtl_surface_in_for_cb` returned for a texture without `_surf` before reaching the surface-in; a 4:2:2 video frame
+    has no `_surf` (it is decoded, not shared), so it is decoded there, at every use as upstream's;
+  - a texture over a surface decodes the surface's frame when it is made instead of first uploading a zero image;
+    `getBytes` of such a texture reads the surface as it is now; `iosurface` / `iosurfacePlane` name its surface, as on
+    Apple's drivers; a new frame (the whole image) makes `getBytes` answer again after a GPU copy;
+  - the conversion pipeline is made with `nvmtl_db_pipeline_flags()` (the descriptor-buffer model) and pvkCreateComputePipelines,
+    as the timestamp conversion's (upstream's `nvmtl_create_compute_pipeline` is not in this copy), and a failure is
+    latched; the scratch is a private (VRAM) buffer made through the device; the SPIR-V is upstream's, which
+    glslangValidator 16.6.0 (`-V --target-env vulkan1.2`) reproduces word for word;
+  - the blit refusals sit in this copy's primary blit methods (the `options:` and whole-texture variants forward to them).
+  Host check: `user/tests/plugin/yuv422_check.c` (upstream's two C tests, the bounds arms, the switch, the embedded SPIR-V;
+  run by `build-intelxe.sh tests`). GPU test: `user/tests/metal/mtl_yuv422.m` (own texture, IOSurface '2vuy' / 'yuvs'
+  rewritten by the CPU, `CVMetalTextureCache` over a '2vuy' pixel buffer, buffer blit; `--expect-off` under
+  `NVMTL_YUV422=0`), which passes on Apple's own driver (M1 Pro).
+
+- **Paths with no file-system form (0.1.8, Spotlight crash XR-164F1A39):** `-[NSString fileSystemRepresentation]`
+  raises for an empty string and for one with an embedded NUL or an unpaired UTF-16 surrogate. On 0.1.7 it raised inside
+  `nvmtl_store_file` (the temporary name of an AIR-cache store) while Spotlight loaded MPS kernels through
+  `newLibraryWithFile:`, and the exception crossed the plugin's C frames and MPS's C++ frames, where the unwinder
+  faulted. `nvmtl_fspath()` (`nvmtl_fspath.h`) converts with `-getFileSystemRepresentation:maxLength:` into a
+  `PATH_MAX` buffer and answers NULL instead of raising; a refusal is counted and logged with the characters outside
+  printable ASCII as `\uXXXX`. Every file-system form of the plugin goes through it (25 in `NVMTLLibraryLoad.m`, 5 in
+  `NVMTLDevice.m`): a store with no form is refused like any other (the folder is chosen again), a read or lookup
+  misses, and `newLibraryWithFile:`/`URL:` of such a path fails with its error. The AIR-cache chooser never picks a
+  folder the file calls cannot name, and the apple-twin lookup no longer passes a nil realpath string on. Host test:
+  `user/tests/plugin/fspath_check.m` (run by `build-intelxe.sh tests`).
+
+- **Metal 4 gaps (branch `mtl4gaps`, `NVMTLMetal4.m`; the layer is still off unless `NVMTL_METAL4=1`):**
+  - commit feedback handlers no longer crash the app: `MTL4CommitOptions` keeps them in an `_MTL4CommitFeedbackDispatch`
+    (macOS 26 and 27), which the layer took for an array of blocks and called as a block on the feedback queue. The
+    handlers now run through its `-executeBlocksWithCommitFeedback:`, once per commit, after the last of its command
+    buffers (also when that one was empty), with the first command buffer's GPU start and the last one's GPU end;
+  - depth and stencil attachments: Metal 4 render and mesh pipeline descriptors have no depth or stencil format, and this
+    copy builds the Vulkan render pass from the pipeline's formats, so a Metal 4 pass with a depth texture drew with no
+    depth test. The compiler keeps the Metal 3 descriptor on the pipeline, and a render encoder whose pass has a depth or
+    stencil texture binds a variant built with the pass's formats, once per pipeline and formats
+    (`NVMTL_M4_DEPTH_VARIANT=0`: as before). Indirect command buffers that set their own pipelines do not get variants;
+  - suspending / resuming render encoders: each part is still a pass of its own, but a suspending part stores every
+    attachment and a resuming part loads them (and accumulates visibility results), so a pass split across command
+    buffers keeps all its parts; custom sample positions and the visibility result type of the pass are carried;
+  - acceleration structures: `MTL4ComputeCommandEncoder` builds, refits (both forms), copies, compacts and writes the
+    compacted size (64-bit) through the Metal 3 acceleration structure encoder; MTL4 descriptors (triangle, bounding box
+    and curve geometry, instance and indirect instance) become Metal 3 ones with every `MTL4BufferRange` resolved to its
+    buffer and offset, also for the device's size queries. Before, a build was logged and dropped and the other five
+    selectors were unrecognized (the app aborted). Motion geometry stays refused, as on the Metal 3 path;
+  - `setResource:atBufferIndex:` with an acceleration structure's resource ID binds the structure as the Metal 3 encoders
+    do (structures are noted in the Metal 4 address table when they are made), and with a visible or intersection
+    function table's ID binds the table's buffer; before, every resource ID in a buffer slot became an 8-byte constant,
+    which a shader's `primitive_acceleration_structure` or function table argument does not read. Other IDs are unchanged;
+  - the two tensor copies of `MTL4ComputeCommandEncoder` are answered (dropped: this device makes no tensors) instead of
+    aborting the app;
+  - `MTL4CommandAllocator allocatedSize` is an estimate of the commands recorded with it since its last reset (1 KiB per
+    command buffer, 256 B per encoder, 64 B per command) instead of 0, and `reset` clears it.
+  - Still open: `dispatchThreadsWithIndirectBuffer:` (dropped: the threadgroup size is in GPU memory), every MTL4 queue on
+    one Metal 3 queue (a queue waiting for an event a later commit on another queue signals waits for ever, by reading the code: `mtl4_e2e events` checks it),
+    `setColorAttachmentMap:`, machine-learning encoders and pipelines, compute `setImageblockWidth:height:`.
+  - Tests: `user/tests/plugin/m4_host.m` (no GPU: the layer over stand-in Metal 3 objects, 42 checks, run against the
+    rc018b plugin it fails 16 and aborts in two cases; `build-intelxe.sh tests` builds it); `user/tests/metal/mtl4_e2e.m`
+    (merged from `mtl4e2e`) runs `depth`, `suspend`, `allocsize` and a new `accel` case in `all` (Apple M1 Pro: 49/49,
+    `accel` SKIP there: no Metal 4 ray tracing; its kernel and expected hits checked through Metal 3 on the M1).
+
 ### Translator (`translator/`)
 
 - **Structurizer:**
@@ -337,6 +467,24 @@ Note: `kexts/NVRM/accel/iofam/`, `kexts/NVRM/accel/re/` and `kexts/NVRMAGDC/Appl
     function-constant set (334bded, 5a2bfbb; speccst6), upstream's GPU-side ICB encoding (2559379, 7da362c, 378bbd8 and
     the plugin's 185d022, a2d4367, 91221fa, 64ca48f, 7d05ef2: this copy's `render_command.rs` stays the one lowering of
     those intrinsics), tile functions (26ca90e, 5e5e5ae, f339e05, 587c7e5), vertex amplification (66ef15b, 4e94184).
+- **nullmoth 3.0/3.1 merge, translator part (#624, #569: the lock screen's and loginwindow's VFX ray-tracing kernels):**
+  a refusal that names a value which could not cross a helper call (an acceleration structure stored into a local
+  object and loaded back in a helper, "ray query: the acceleration structure operand ... has no definition"; a texture
+  or device pointer a helper returns, arriving as a bare i64) translates once more with every internal call inlined
+  (`ray_query_inline_retry` / `needs_helper_inline` in `lib.rs`, the emitter's whole-module inline in `emit_tiers.rs`,
+  `inline_all_internal_calls_ungated`; 4fe88f9, 6baad32); after that inline, `local_field_forward.rs` (new) forwards a
+  pointer stored into a field of a local object to its loads, also when every store writes the same value in different
+  blocks, drops pointer stores no load reads and folds single-valued pointer phis (4fe88f9, 89e94f8). The ray-query
+  lowering this copy has (rtopt4, the BDA sidecar) is unchanged: the retry runs only after its refusal.
+  - **Constant-expression call arguments (ours):** the inliner took a call argument's last token as its value, so
+    `<3 x float> noundef splat (float 1.0)` became `(float 1.0)` in the inlined body ("malformed typed value"); the
+    keyword is kept (`arg_value_token`; unit test `a_splat_argument_keeps_its_keyword`). Upstream has the same code;
+    VFX's `vfx_rt_direct_lighting_reservoir2` on macOS 27.2 needed it after the retry above.
+  - Result on VFX's `default.metallib` (macOS 27.2.1, every function through the plugin's library path, no GPU): 10
+    ray-tracing kernels that were refused now translate and pass `spirv-val` (vulkan1.3); the other 551 translated
+    modules are byte-identical; no new refusal. The fragment shaders upstream reports fixed call visible functions and
+    are translated only at pipeline link, which this check does not run.
+
 - **Mesh lowering (`mesh_lower.rs`, fix016):** the mesh handle of every `air.set_*_mesh` call in the entry is rebased
   onto the threadgroup's block whatever parameter attributes stand before it (`rebase_handle`; macOS 26's Metal compiler
   writes `captures(none)`, which was missed: every threadgroup wrote from the scratch's start, over the indirect draw's

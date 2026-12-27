@@ -10,7 +10,7 @@ uygulamanın kendi sırası. Her adımın ayrıntıları tam kurulum rehberinde:
 [`release/README-INSTALL.tr.md`](../release/README-INSTALL.tr.md) (her sürüm paketinde ve
 [proje sitesinde](https://yusufklncc.github.io/intel-gpu-macos-driver/guide/) de var).
 
-Uygulama **0.1.5** sürümüyle geliyor (`IntelXeManager-0.1.5-win-x64.zip`). Deneysel, imzasız ve desteksiz: bir
+Uygulama **0.1.5** sürümüyle geldi; bugünkü sürümü `IntelXeManager-0.1.8-win-x64.zip`. Deneysel, imzasız ve desteksiz: bir
 bilgisayarı, üreticisinin hiç öngörmediği bir işletim sistemini açmaya hazırlıyor. Önce durum notunu okuyun.
 
 > **Durum, 14 Kasım 2026.** Arc B580'li bir Windows 11 test bilgisayarında: uygulama İngilizce ve Türkçe çalışıyor;
@@ -42,12 +42,19 @@ bilgisayarı, üreticisinin hiç öngörmediği bir işletim sistemini açmaya h
 
 ## Neler gerekiyor?
 
-- **Ekran kartı:** Intel Arc **B580** (sürücünün denendiği kart) ya da **B570** (aynı çip; destekleniyor ama henüz
-  kimse denemedi: lütfen nasıl gittiğini bildirin). Pro B60 ve Pro B50 de tanınıyor, denenmedi. **Tek bir monitör,
+- **Ekran kartı:** Intel Arc **B580** (sürücünün denendiği kart) ya da **B570** (aynı çip; bir kullanıcının raporuna
+  göre çalışıyor, Ryzen 5 5600 + B550 anakartta, #1 numaralı konu; proje kendisi denemedi). Pro B60 ve Pro B50 de
+  tanınıyor, denenmedi: lütfen nasıl gittiğini bildirin. **Tek bir monitör,
   kartın DisplayPort çıkışında.** Dahili GPU gerekmiyor; macOS yalnızca Arc kartla kuruluyor.
-- **İşlemci:** macOS 26 Tahoe'nun ya da 15 Sequoia'nın çalıştığı bir Intel x86_64 işlemci. Sürücü 14. nesil bir Core'da
-  (i7-14700K) denendi; 12.-14. nesil hibrit işlemciler 6. adımda `HybridPM.kext` alıyor. AMD işlemci kabul edilmiyor:
-  EFI oluşturucu yalnızca Intel işlemciler için EFI yapıyor, sürücü de AMD'de hiç denenmedi.
+- **İşlemci:** macOS 26 Tahoe'nun ya da 15 Sequoia'nın çalıştığı bir x86_64 işlemci. Sürücü 14. nesil bir Core'da
+  (i7-14700K) denendi; 12.-14. nesil hibrit işlemciler ve Core Ultra 200S/200V 6. adımda `HybridPM.kext` alıyor. **AMD:** bir kullanıcı
+  sürücüyü Ryzen 5 5600 ve B550 anakartta çalıştırıyor (#1), ama EFI oluşturucu şimdilik yalnızca Intel işlemciler için
+  EFI yapıyor (AMD EFI'si, sabitlenmiş indirmelerinde henüz bulunmayan AMD Vanilla çekirdek yamalarını ister). AMD'de
+  EFI'yi OpCore Simplify ya da Dortania rehberiyle hazırlayın, *Kurulum*'un 3. adımını başka yolla hazırlandı olarak
+  işaretleyin ve sürücünün kısmını EFI sayfasında ekleyin.
+- **Sanal makinede değil:** uygulamayı bilgisayarın kendisinde çalıştırın. Bir Windows sanal makinesinde gördüğü
+  bilgiler sanal makineye aittir ve oluşturucu yalnızca gerçek bilgisayarlar için EFI yapar; kartın aktarıldığı bir
+  sanal makinede macOS için kurulum rehberindeki sanal makine notlarına bakın (README-INSTALL.tr.md).
 - **Anakart:** OpenCore'un macOS açabildiği bir masaüstü anakart. Denenen bir ASUS Z790; EFI oluşturucunun
   denetimleri B660 ve Z490 anakartların raporlarıyla da geçti (oluşturuldu, açılmadı). macOS, Intel VMD, RST ya da RAID
   arkasındaki diskleri görmüyor: AHCI gerekli (2. adım); VMD açık kalırsa oluşturma durur.
@@ -64,14 +71,14 @@ bilgisayarı, üreticisinin hiç öngörmediği bir işletim sistemini açmaya h
 
 ## Uygulamayı indirip başlatmak
 
-1. [Sürüm sayfasından](https://github.com/yusufklncc/intel-gpu-macos-driver/releases) `IntelXeManager-0.1.5-win-x64.zip`
-   (yaklaşık 83 MB) ve `intel-gpu-macos-driver-0.1.5-efi.zip` (sürücünün EFI parçaları, 6. adımda gerekiyor)
+1. [Sürüm sayfasından](https://github.com/yusufklncc/intel-gpu-macos-driver/releases) `IntelXeManager-0.1.8-win-x64.zip`
+   (yaklaşık 87 MB) ve `intel-gpu-macos-driver-0.1.8-efi.zip` (sürücünün EFI parçaları, 6. adımda gerekiyor)
    dosyalarını indirin.
 2. **Önce uygulamanın zip'ini denetleyin.** SHA-256'sı, aynı sürüm sayfasındaki
-   `intel-gpu-macos-driver-0.1.5.sha256` listesindekiyle aynı olmalı. PowerShell'de, İndirilenler klasöründe:
+   `intel-gpu-macos-driver-0.1.8.sha256` listesindekiyle aynı olmalı. PowerShell'de, İndirilenler klasöründe:
 
    ```powershell
-   Get-FileHash .\IntelXeManager-0.1.5-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\IntelXeManager-0.1.8-win-x64.zip -Algorithm SHA256
    ```
 
    Çıkan uzun onaltılık dizeyi listede o dosyanın satırıyla karşılaştırın. Sürüm sayfasından başka bir yerden gelen
@@ -80,7 +87,7 @@ bilgisayarı, üreticisinin hiç öngörmediği bir işletim sistemini açmaya h
    (OneDrive klasörü olmasın; zip'in içinden de doğrudan çalıştırmayın: Explorer zip'i klasör gibi açabiliyor ama
    uygulama o zaman ne EFI oluşturucusunu ne de araçlarını bulabiliyor). Hiçbir şey kurulmuyor: klasör (yaklaşık 205
    MB) .NET'i, Windows App SDK'yı ve EFI oluşturucunun Python'unu kendi içinde taşıyor.
-4. `IntelXeManager-0.1.5-win-x64` içindeki `IntelXeManager.exe`'yi başlatın.
+4. `IntelXeManager-0.1.8-win-x64` içindeki `IntelXeManager.exe`'yi başlatın.
 
 **SmartScreen.** Uygulama bir kod imzalama sertifikasıyla imzalı değil (projenin sertifikası yok), bu yüzden Windows
 yayımcısını bilmiyor. İlk açılışta SmartScreen **"Windows bilgisayarınızı korudu"** diyebilir: **Ek bilgi**'ye, sonra
@@ -131,7 +138,8 @@ Başlangıç yeri **Kurulum** sayfası. *1. Bu bilgisayar*, *2. BIOS ayarları*,
 bellek* ve *5. macOS kurulduktan sonra* adımlarını listeliyor, her birini **Tamam**, **Sıradaki** ya da **Bekliyor**
 olarak işaretliyor ve işi yapan sayfayı açıyor. Yalnızca kendi ilerlemesini uygulamanın ayar dosyasına yazıyor; *Bu
 adımı yeniden yap* ve *Baştan başla* hiçbir diskte bir şey değiştirmiyor. Bilgisayarda desteklenen bir kart yoksa ya
-da işlemci Intel değilse 1. adım bunu söylüyor ve kalan adımlar bekliyor.
+da Windows bir sanal makinede çalışıyorsa 1. adım bunu söylüyor ve kalan adımlar bekliyor. AMD işlemcide yalnızca 3.
+adım bekliyor; *EFI'yi başka bir yolla hazırladım* onu tamamlandı sayar.
 
 ## 1. adım: Bu bilgisayarı denetleyin (Genel bakış)
 
@@ -148,7 +156,7 @@ anlatan bir satırla listeliyor:
   oturduğunu, güç kablolarının takılı olduğunu ve Above 4G Decoding ile Resizable BAR'ın açık olduğunu (2. adım)
   denetleyin. Başka bir Intel GPU "henüz desteklenmiyor" olarak adıyla gösteriliyor.
 - **İşlemci** ve **HybridPM.kext:** işlemcinin adı, nesli, P ve E çekirdekleri; verimlilik çekirdekli 12.-14. nesil
-  bir işlemcide *Gerekli* (4. aşama onu ekliyor), yoksa *Gerekmiyor*.
+  bir işlemcide ya da bir Core Ultra 200S/200V'de *Gerekli* (4. aşama onu ekliyor), yoksa *Gerekmiyor*.
 - **Anakart:** üretici ve model; OpenCore'un desteklediği her anakart olur.
 - **Firmware modu:** *UEFI* olmalı. *Eski BIOS (CSM)*, Windows'un kendisinin eski modda başladığı anlamına geliyor: CSM
   kapanmadan önceki çıkış yolu (MBR2GPT) 2. adımda.
@@ -316,12 +324,12 @@ birlikte listeliyor.
    `UTBDefault.kext`'in yerine kendi haritanızı koyun; oluşturmanın kurulum için `CpuTopologyRebuild.kext`'i kapattığı
    işlemcilerde, test makinesindeki gibi onu `ctrsmt=off` boot-arg'ıyla yeniden açın ve `-v`'yi kaldırın. Bunlar
    uygulamanın dışında yapılan `config.plist` düzenlemeleri.
-2. **3. aşama, macOS'ta: sürücü.** macOS için **IntelXe Manager**'ı (`IntelXe-Manager-0.1.5.zip`) kurun ve kurulum
+2. **3. aşama, macOS'ta: sürücü.** macOS için **IntelXe Manager**'ı (`IntelXe-Manager-0.1.8.zip`) kurun ve kurulum
    yardımcısını izleyin: [Hızlı başlangıç](QUICKSTART.tr.md) ya da sitedeki
    [macOS'tan](https://yusufklncc.github.io/intel-gpu-macos-driver/guide/driver.html) sayfası. macOS'unuz için paketi
    indiriyor, imzasını denetliyor ve sürücüyü kuruyor. **Henüz yeniden başlatmayın.**
 3. **4. aşama: EFI.** `IntelXe.kext`, `SSDT-ARCOFF.aml` (kartınızın ACPI yoluna uyarlanmış) ve 12.-14. nesil hibrit
-   işlemcide `HybridPM.kext`; sonra yeniden başlatma. İki yolu var:
+   işlemcide ya da Core Ultra 200S/200V'de `HybridPM.kext`; sonra yeniden başlatma. İki yolu var:
    - **macOS'ta (önerilen):** IntelXe Manager'ın EFI sayfası, *Bu değişiklikleri yap*. Kartın ACPI yolunu kendisi
      okuyor ve OpenCore'un açıldığı EFI'yi değiştiriyor.
    - **Windows'tan, bu uygulamayla:** 3. aşamadan sonra macOS'u kapatın (4. aşamadan önce yeniden açmayın), Windows'u

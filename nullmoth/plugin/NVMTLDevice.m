@@ -24,7 +24,9 @@
 #include "nvmtl_log_failure.h"
 #include "nvmtl_glcpu4.h"
 #include "nvmtl_env_knobs.h"
+#include "nvmtl_os_major.h"
 #include "nvmtl_claims.h"
+#include "nvmtl_fspath.h"
 #include <sys/sysctl.h>
 #ifndef NVMTL_RELEASE
 #define NVMTL_RELEASE 0
@@ -749,9 +751,17 @@ static void nvmtl_intelxedec_register(NSString *gpu)
     // the diag flag.
     CFBundleRef mb = CFBundleGetMainBundle();
     CFStringRef bid = mb ? CFBundleGetIdentifier(mb) : NULL;
-    if (bid && CFStringHasPrefix(bid, CFSTR("com.apple.WebKit")) && !nvmtl_loadable_root_only(NVMTL_INTELXE_WEBKIT_OPTIN) &&
-        nvmtl_diag_flag("NVMTL_INTELXEDEC_WEBKIT") <= 0) {
+    const bool webkit = bid && CFStringHasPrefix(bid, CFSTR("com.apple.WebKit"));
+    if (webkit && !nvmtl_loadable_root_only(NVMTL_INTELXE_WEBKIT_OPTIN) && nvmtl_diag_flag("NVMTL_INTELXEDEC_WEBKIT") <= 0) {
         nvlog("intelxedec: %s is a WebKit process - not registering AV1 (no %s)", me, NVMTL_INTELXE_WEBKIT_OPTIN);
+        return;
+    }
+    // With the opt-in, WebKit's GPU process can map the decoder only from the system-volume bundle's Frameworks/nvmtl (the
+    // release package's system-volume/ copy carries it since 0.1.8); nvmtl_companion falls back to /Library/GPUBundles/nvmtl,
+    // which that sandbox refuses to map: registering then would hand VideoToolbox decoders that fail on first use.
+    if (webkit && !strncmp(NVMTL_INTELXE_AV1DEC, "/Library/", 9)) {
+        nvlog("intelxedec: %s is a WebKit process and the decoder is not inside the plug-in's bundle (%s, which its sandbox "
+              "cannot map) - not registering; install the package's system-volume copy", me, NVMTL_INTELXE_AV1DEC);
         return;
     }
     typedef int32_t (*RegFn)(uint32_t, CFDictionaryRef, void *);
@@ -1013,6 +1023,7 @@ static const nvmtl_pcie_place *nvmtl_pcie_place_of(mach_port_t accel) {
     return &p;
 }
 static BOOL nvmtl_m4_enabled(void);   // NVMTLMetal4.m (nm29), later in this translation unit
+static MTLAccelerationStructureDescriptor *nvmtl_m4_as_for_device(MTLAccelerationStructureDescriptor *d, const char **why);   // NVMTLMetal4.m
 void nvmtl_m4_note_buffer(id buf, uint64_t addr, uint64_t length);
 void nvmtl_m4_install(Class device);
 int nvmtl_m4_note_current(_Atomic uint64_t note[3], uint64_t addr, uint64_t length);
@@ -1053,13 +1064,26 @@ static void nvmtl_install_hw_resource_pools(id dev)
     set(dev, NSSelectorFromString(@"setHwResourcePool:count:"), pools, 3);
     nvlog("  hw resource pools: installed 3 (slot 2 + count)");
 }
+/* A refusal before [super initWithAcceleratorPort:] must not free the object. Under ARC, returning nil from an init
+   releases self, and -[_MTLDevice dealloc] then releases dispatch objects that only the superclass's init creates: a NULL
+   dispatch_release on Metal's device queue, which killed the program inside MTLCopyAllDevices. The uninitialized object
+   is kept instead (one per refused accelerator, a few hundred bytes, once per process). After super init has run, a
+   plain nil is safe and is used. (nullmoth 3.0, 459338a) */
+static id nvmtl_refuse_before_init(id obj)
+{
+    (void)CFBridgingRetain(obj);
+    return nil;
+}
 - (instancetype)initWithAcceleratorPort:(mach_port_t)port {
     nvlog("-[NVMTLDevice initWithAcceleratorPort:%u] in %s", port, getprogname());
     {   /* the 2.x driver is built for macOS 15 and 26 only: on any later macOS, or when the version cannot be
-           read, it creates no device, before touching the accelerator */
-        char v[32] = {0}; size_t n = sizeof v - 1;
-        int major = sysctlbyname("kern.osproductversion", v, &n, NULL, 0) == 0 ? atoi(v) : 0;
-        if (major < 15 || major > 26) { nvlog("  macOS %s is not supported by this driver: no device", v[0] ? v : "unknown"); return nil; }
+           read, it creates no device, before touching the accelerator. A program built before the macOS 11 SDK is
+           told "10.16" by kern.osproductversion; its real version comes from kern.osrelease (nvmtl_os_major.h) */
+        char v[32] = {0}, d[32] = {0}; size_t n = sizeof v - 1, dn = sizeof d - 1;
+        if (sysctlbyname("kern.osproductversion", v, &n, NULL, 0) != 0) v[0] = 0;
+        if (sysctlbyname("kern.osrelease", d, &dn, NULL, 0) != 0) d[0] = 0;
+        int major = nvmtl_os_major_from(v, d);
+        if (major < 15 || major > 26) { nvlog("  macOS %s is not supported by this driver: no device", v[0] ? v : "unknown"); return nvmtl_refuse_before_init(self); }
     }
     self = [super initWithAcceleratorPort:port];
     if (!self) { nvlog("  super initWithAcceleratorPort: returned nil"); return nil; }
@@ -1423,6 +1447,7 @@ static size_t nvmtl_sv_min_bytes(void);
         nvlog("newTextureWithDescriptor: %lux%lu DEPTH32F type %lu layers %u mips %u -> %p", (unsigned long)d.width, (unsigned long)d.height, (unsigned long)d.textureType, t->_i.layers, t->_i.mips, (__bridge void *)t);
         return t;
     }
+    if (nvmtl_y422_is_format((uint32_t)d.pixelFormat)) return nvmtl_make_y422_texture(d, t, NULL, 0);
     uint32_t vkf = 0, bpp = 0; int a8 = 0;
     if (nvmtl_pixfmt(d.pixelFormat, &vkf, &bpp, &a8)) return nil;
     int wantStex = (d.usage & MTLTextureUsageShaderWrite) != 0;
@@ -2009,6 +2034,15 @@ static char nvmtl_surface_cache_key;
     t->_ropt = (MTLResourceOptions)d.cpuCacheMode | ((MTLResourceOptions)d.hazardTrackingMode << MTLResourceHazardTrackingModeShift)
              | ((MTLResourceOptions)d.storageMode << MTLResourceStorageModeShift);
     t->_fbo = nvmtl_desc_fbo(d);
+    if (nvmtl_y422_is_format((uint32_t)d.pixelFormat)) {   // a video frame (yuv422): decoded on use, never cached or written back
+        if (!surf || w != IOSurfaceGetWidthOfPlane(surf, (uint32_t)plane) || h != IOSurfaceGetHeightOfPlane(surf, (uint32_t)plane)) { nvlog("4:2:2 texture over an IOSurface plane: size mismatch or no surface - nil"); return nil; }
+        id<MTLTexture> made = nvmtl_make_y422_texture(d, t, surf, plane);
+        if (made) { static _Atomic unsigned said; if (atomic_fetch_add(&said, 1) < 4)
+                nvlog("4:2:2 texture over IOSurface %u plane %lu ('%c%c%c%c' %zux%zu, %zu bytes/row): decoded on the CPU when the surface's seed moves",
+                      (unsigned)IOSurfaceGetID(surf), (unsigned long)plane, (char)(IOSurfaceGetPixelFormat(surf) >> 24), (char)(IOSurfaceGetPixelFormat(surf) >> 16),
+                      (char)(IOSurfaceGetPixelFormat(surf) >> 8), (char)IOSurfaceGetPixelFormat(surf), w, h, IOSurfaceGetBytesPerRowOfPlane(surf, (uint32_t)plane)); }
+        return made;
+    }
     uint32_t vkf = 0, bpp = 0; int a8 = 0;
     if (nvmtl_pixfmt(d.pixelFormat, &vkf, &bpp, &a8)) return nil;
     int wantStex = (d.usage & MTLTextureUsageShaderWrite) != 0;
@@ -2087,14 +2121,15 @@ NSError *nvmtl_unsupported_err(NSString *what)
     if (file.count == 2 && libKey && [file[1] length] == sizeof(struct stat)) {
         NSString *fp = file[0]; NSData *then = file[1]; struct stat now; char rp[PATH_MAX];
         Class ub = class_getSuperclass(object_getClass(self));
-        NSString *byPath = [@"p:" stringByAppendingString:realpath(fp.fileSystemRepresentation, rp) ? @(rp) : fp];
+        nvmtl_fspath_buf fpb; const char *fpc = nvmtl_fspath(fp, &fpb);
+        NSString *byPath = [@"p:" stringByAppendingString:(fpc && realpath(fpc, rp) ? @(rp) : nil) ?: fp];
         NSString *byIno = [NSString stringWithFormat:@"i:%llu:%llu", (unsigned long long)((const struct stat *)then.bytes)->st_dev,
                            (unsigned long long)((const struct stat *)then.bytes)->st_ino];
         id live = nil; NSData *liveKey = nil;
         if (!getenv("NVMTL_TWINURL_NOGUARD_TEST")) @synchronized (twinByKey) {
             for (NSString *k in @[byPath, byIno]) { id t = [twinByFile objectForKey:k]; NSData *tk = t ? objc_getAssociatedObject(t, &gNVMTLLibKeyAssoc) : nil;
                 if (t && ![tk isEqual:libKey]) { live = t; liveKey = tk; break; } } }
-        if (stat(fp.fileSystemRepresentation, &now) != 0 || !nvmtl_stat_same(then.bytes, &now))
+        if (!fpc || stat(fpc, &now) != 0 || !nvmtl_stat_same(then.bytes, &now))
             nvlog("apple twin: %s changed since it was indexed - building from the bytes instead", fp.UTF8String);
         else if (live)
             nvlog("apple twin: a live Apple library of %s holds other content (Apple's file cache would serve it) - building from the bytes instead", fp.UTF8String);
@@ -2376,10 +2411,11 @@ static void nvmtl_stitch_dump(const char *what, NSString *dag, NSArray *fns, id 
 }
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)err {
     if (err) *err = nil;
-    NSString *fp = url.isFileURL ? url.absoluteURL.path : nil; struct stat s0; int st0 = fp ? stat(fp.fileSystemRepresentation, &s0) : -1;
+    NSString *fp = url.isFileURL ? url.absoluteURL.path : nil; struct stat s0; nvmtl_fspath_buf fpb;
+    const char *fpc = nvmtl_fspath(fp, &fpb); int st0 = fpc ? stat(fpc, &s0) : -1;
     NSData *d = [NSData dataWithContentsOfURL:url];
     if (!d && url.path.length) {
-        fp = url.path; st0 = stat(fp.fileSystemRepresentation, &s0);
+        fp = url.path; fpc = nvmtl_fspath(fp, &fpb); st0 = fpc ? stat(fpc, &s0) : -1;
         d = [NSData dataWithContentsOfFile:url.path];
         if (d) nvlog("newLibraryWithURL: %s has no scheme - read %lu bytes by path instead",
                      url.path.UTF8String, (unsigned long)d.length);
@@ -2398,7 +2434,8 @@ static void nvmtl_stitch_dump(const char *what, NSString *dag, NSArray *fns, id 
 - (id<MTLLibrary>)nvmtlLibraryFromPath:(NSString *)path error:(NSError **)err {
     if (err) *err = nil;
     if (!path) return nvmtl_fail(err, @"newLibraryWithFile: nil path");
-    struct stat s0; const int st0 = stat(path.fileSystemRepresentation, &s0);
+    nvmtl_fspath_buf pb; const char *pc = nvmtl_fspath(path, &pb);
+    struct stat s0; const int st0 = pc ? stat(pc, &s0) : -1;
     NSData *d = [NSData dataWithContentsOfFile:path];
     if (!d) return nvmtl_fail(err, [NSString stringWithFormat:@"newLibraryWithFile: cannot read %@", path]);
     NSDictionary *stages = nil, *airs = nil;
@@ -2978,6 +3015,10 @@ static void nvmtl_log_compute_descriptor(MTLComputePipelineDescriptor *d) {
 - (MTLAccelerationStructureSizes)accelerationStructureSizesWithDescriptor:(MTLAccelerationStructureDescriptor *)desc {
     MTLAccelerationStructureSizes s = { 0, 0, 0 };
     nvmtl_geom *geoms = NULL; int instance = 0; uint32_t icount = 0; const char *why = NULL;
+    // a Metal 4 descriptor (buffer ranges by GPU address) as the Metal 3 one; every other descriptor as it is
+    MTLAccelerationStructureDescriptor *m3 = nvmtl_m4_as_for_device(desc, &why);
+    if (!m3) { nvlog("accelerationStructureSizesWithDescriptor: Metal 4 descriptor: %s - sizes 0", why ?: "not converted"); return s; }
+    desc = m3;
     uint32_t n = nvmtl_geoms_from_descriptor(desc, &geoms, &instance, &icount, nil, &why);
     if (why) { nvlog("accelerationStructureSizesWithDescriptor: %s - sizes 0", why); free(geoms); return s; }
     size_t as = 0, sc = 0, up = 0;
@@ -3007,6 +3048,8 @@ static void nvmtl_log_compute_descriptor(MTLComputePipelineDescriptor *d) {
             nvlog("newAccelerationStructureWithSize: FAILED in system memory too"); return nil; }
     }
     nvmtl_alloc_ok();
+    // Metal 4: an argument table names the structure by its resource ID (the header address); the table finds it there
+    if (nvmtl_m4_enabled()) nvmtl_m4_note_buffer(a, nvmtl_vk_buffer_address(&a->_b), a->_b.size);
     nvlog("newAccelerationStructureWithSize:%lu -> %p", (unsigned long)size, (__bridge void *)a); return a;
 }
 - (id<MTLAccelerationStructure>)newAccelerationStructureWithDescriptor:(MTLAccelerationStructureDescriptor *)desc {

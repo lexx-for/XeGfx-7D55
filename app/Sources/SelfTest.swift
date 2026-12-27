@@ -317,6 +317,11 @@ func selfTest() {
            && hybridCPU("12th Gen Intel(R) Core(TM) i5-12600K") && !hybridCPU("12th Gen Intel(R) Core(TM) i5-12400F") && !hybridCPU("12th Gen Intel(R) Core(TM) i5-12600")
            && !hybridCPU("Intel(R) Core(TM) Ultra 7 155H") && !hybridCPU("13th Gen Intel(R) Core(TM) i3-13100F") && !hybridCPU("Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz")
            && !hybridCPU("Apple M2"), "a hybrid CPU by its name: 12th-14th gen with efficiency cores, not Core Ultra or P-core-only models")
+    expect(hybridCPU("Intel(R) Core(TM) Ultra 7 265K") && hybridCPU("Intel(R) Core(TM) Ultra 7 265KF") && hybridCPU("Intel(R) Core(TM) Ultra 9 285")
+           && hybridCPU("Intel(R) Core(TM) Ultra 5 228V") && !hybridCPU("Intel(R) Core(TM) Ultra 7 255H") && !hybridCPU("Intel(R) Core(TM) Ultra 9 275HX")
+           && hybridCPU("Intel(R) Core(TM) Ultra 9 275HX", model: 0xC6) && hybridCPU("", model: 0xBD)
+           && !hybridCPU("Intel(R) Core(TM) Ultra 7 155H", model: 0xAA) && !hybridCPU("12th Gen Intel(R) Core(TM) i5-12400F", model: 0xA5),
+           "HybridPM for Core Ultra 200S and 200V (by name, or by a Lunar Lake / Arrow Lake model), not other Core Ultra")
     let b580 = gpuTestExpectations["e20b"], b570 = gpuTestExpectations["e20c"]
     expect(b580?.measured == true && b580?.tflops == 13 && b580?.tflopsGood == 8 && b580?.tflopsFair == 4
            && b580?.memoryGBs == 400 && b580?.memoryGood == 250 && b580?.memoryFair == 120
@@ -332,7 +337,33 @@ func selfTest() {
     expect(Bundle.main.url(forResource: "efi", withExtension: "sh") != nil, "the app carries efi.sh for packages made before it")
     expect(Bundle.main.url(forResource: "hidpi", withExtension: "sh") != nil, "the app carries hidpi.sh for packages made before it")
     expect(Bundle.main.url(forResource: "collect-macos", withExtension: "sh") != nil, "the app carries the diagnostics report script")
+    let sampled = "== step 1/9: system\n== quiet: frame sample\n"
+    expect(!reportSamplingFrames("== step 1/9: system\n") && reportSamplingFrames(sampled) && !reportSamplingFrames(sampled + "== quiet end\n== step 2/9: pci\n"),
+           "the report window holds still between the script's \"== quiet\" and \"== quiet end\"")
     print("health on this machine:", healthIssues(SystemFacts.probe()).map { $0.code })
+
+    // the system-volume copy (SystemVolume.swift, Health.swift): ssv-install.sh's record against the booted system. Issue #11:
+    // a record for 25G342 on 25G342 without the copy read "Removed by a macOS update (installed for 25G342, now 25G342)"
+    var ssvSameBuild = SSVStatus(); ssvSameBuild.recordedBuild = "25G342"; ssvSameBuild.currentBuild = "25G342"
+    var ssvUpdated = ssvSameBuild; ssvUpdated.currentBuild = "25H123"
+    var ssvBooted = ssvSameBuild; ssvBooted.installed = true; ssvBooted.mesaMatchesLibrary = true; ssvBooted.matchesPackage = true
+    expect(ssvSameBuild.state == .notBooted && !ssvSameBuild.stateText.contains("macOS update") && ssvSameBuild.stateText.contains("25G342")
+           && ssvUpdated.state == .gone && ssvUpdated.stateText.contains("macOS update") && ssvUpdated.stateText.contains("25H123")
+           && SSVStatus().state == .absent && ssvBooted.state == .inUse,
+           "the system-volume copy missing on the build it was installed for is not called removed by a macOS update; on another build it is")
+    let sameIssue = ssvMissingIssue(recordedBuild: "25G342", currentBuild: "25G342"), updateIssue = ssvMissingIssue(recordedBuild: "25G342", currentBuild: "25H123")
+    expect(sameIssue.code == "ssv-gone" && !sameIssue.text.contains("macOS update") && sameIssue.text.contains("25G342") && sameIssue.key != updateIssue.key
+           && updateIssue.text.contains("macOS update") && ssvMissingIssue(recordedBuild: nil, currentBuild: "25G342").text.contains("macOS update"),
+           "the start-up warning for a missing system-volume copy: the same build, another build, a record without one")
+    let ssvBoot = Date(timeIntervalSince1970: 1_795_851_327), mesa = "f68d3153d1d76b30"
+    func waits(_ recordedAt: Date?, booted: String? = nil, build: String = "25G342", lib: String? = "f68d3153d1d76b30") -> Bool {
+        SSVStatus.waitsForRestart(recordedMesa: mesa, libraryMesa: lib, bootedMesa: booted, recordedBuild: "25G342", currentBuild: build,
+                                  recordedAt: recordedAt, bootedAt: ssvBoot)
+    }
+    expect(waits(ssvBoot + 60) && !waits(ssvBoot - 60) && waits(nil) && !waits(ssvBoot + 60, booted: mesa) && waits(ssvBoot + 60, booted: "0123456789abcdef")
+           && !waits(ssvBoot + 60, build: "25H123") && !waits(ssvBoot + 60, lib: "0123456789abcdef")
+           && !SSVStatus.waitsForRestart(recordedMesa: nil, libraryMesa: mesa, bootedMesa: nil, recordedBuild: "25G342", currentBuild: "25G342", recordedAt: nil, bootedAt: nil),
+           "a copy waits for the restart only when it was installed since this boot, on this build, with the /Library Mesa; one from before the boot was not booted")
     let hOn = HiDPIStatus(text: "hidpi_supported=1\nhidpi_nvram=1\nhidpi_override=ours\nhidpi_active=1\ndisplay=4c2d:750c\n")
     let hPending = HiDPIStatus(text: "hidpi_supported=1\nhidpi_nvram=1\nhidpi_override=ours\nhidpi_active=0\n")
     let hOther = HiDPIStatus(text: "hidpi_supported=1\nhidpi_nvram=0\nhidpi_override=other\nhidpi_active=0\n")
@@ -429,6 +460,51 @@ func selfTest() {
            "a key added to the list keeps the old key's signatures valid")
     expect(!releaseSignatureValid(list: signedList, signature: goodSignature, keys: ["11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="]),
            "an app whose list no longer has the project's key refuses its signature")
+
+    // the card's port on the EFI page: two levels as before; three (ssdt_levels=3) as a PCI bridge under its root port
+    let two = EFIStatus(text: "card_acpi_path=\\_SB.PC00.RP05.PXSX\nssdt_package_names_card=adaptable\nssdt_levels=2\n")
+    expect(two.cardText == "\\_SB.PC00.RP05.PXSX (adapted to this card's port: the package's table is for \\_SB.PC00.PEG1.PEGP)" && !two.threeLevels,
+           "EFI page: a named port, two levels, the wording as before")
+    let three = EFIStatus(text: "card_acpi_path=\\_SB.PCI0.GPP8#PCI(0102)\nssdt_package_names_card=adaptable\nssdt_levels=3\n")
+    expect(three.threeLevels && three.unnamedPort?.root == "\\_SB.PCI0.GPP8" && three.unnamedPort?.bridge == "01.2"
+           && three.cardText == "PCI bridge 01.2 under \\_SB.PCI0.GPP8 (no ACPI name; the table declares it: the package's table adapted with 3 levels)",
+           "EFI page: a port without an ACPI name (AMD B550), three levels: \(three.cardText)")
+    expect(EFIStatus(text: "card_acpi_path=none\n").cardText == "Neither the card's port nor the root port above it has an ACPI name",
+           "EFI page: neither the port nor the root port named")
+    // a GPU passed through to a virtual machine (issue #15): no card switch, the GPU named by QEMU (0 levels) or only its
+    // root port (1 level); QEMU's ACPI PCI hotplug gives a named GPU a _DSM of its own
+    let vm0 = EFIStatus(text: "card_acpi_path=\\_SB.PCI0.SE0.S00#GPU\nssdt_package_names_card=adaptable\nssdt_levels=0\nvm_acpi_pcihp=no\n")
+    expect(vm0.vmGPU?.path == "\\_SB.PCI0.SE0.S00" && vm0.vmGPU?.address == nil && !vm0.threeLevels
+           && vm0.cardText == "GPU \\_SB.PCI0.SE0.S00 in a virtual machine (the table adds its _DSM there: the package's table adapted with 0 levels)",
+           "EFI page: a GPU in a VM named by its ACPI, zero levels: \(vm0.cardText)")
+    let vm1 = EFIStatus(text: "card_acpi_path=\\_SB.PCI0.SE0#GPU(0000)\nssdt_package_names_card=adaptable\nssdt_levels=1\n")
+    expect(vm1.vmGPU?.path == "\\_SB.PCI0.SE0" && vm1.vmGPU?.address == "00.0" && vm1.unnamedPort == nil
+           && vm1.cardText == "GPU 00.0 under \\_SB.PCI0.SE0 in a virtual machine (no ACPI name; the table declares it: the package's table adapted with 1 level)",
+           "EFI page: a GPU in a VM without an ACPI name, one level: \(vm1.cardText)")
+    let vmhp = EFIStatus(text: "card_acpi_path=\\_SB.PCI0.SE0.S00#GPU\nssdt_package_names_card=no\nssdt_levels=0\nvm_acpi_pcihp=yes\n")
+    expect(vmhp.cardText.hasPrefix("GPU \\_SB.PCI0.SE0.S00 in a virtual machine with ACPI PCI hotplug on"),
+           "EFI page: a GPU in a VM with QEMU's ACPI PCI hotplug: \(vmhp.cardText)")
+    expect(EFIStatus(text: "card_acpi_path=\\_SB.PC00.PEG1.PEGP\nssdt_levels=2\n").vmGPU == nil, "EFI page: a card on a real PC is not a VM's GPU")
+
+    // the system-volume copy against the package's layout, Contents/Frameworks/nvmtl file by file (0.1.8: the decoders)
+    do {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("intelxe-ssv-selftest-\(getpid())").path
+        let inst = root + "/installed", lay = root + "/layout", sub = "/Contents/Frameworks/nvmtl/"
+        let files = ["libvulkan_intel.dylib": "mesa", "libnvmtl_translate.dylib": "xl", "libintelxeav1dec.dylib": "av1",
+                     "libintelxevenc.dylib": "enc", "libavcodec.63.dylib": "avc", "libavutil.61.dylib": "avu"]
+        for d in [inst, lay] { try? fm.createDirectory(atPath: d + sub, withIntermediateDirectories: true) }
+        for (n, v) in files { fm.createFile(atPath: lay + sub + n, contents: Data(v.utf8)); fm.createFile(atPath: inst + sub + n, contents: Data(v.utf8)) }
+        let same = ssvFrameworksDiffer(installed: inst, layout: lay)
+        for n in ["libintelxeav1dec.dylib", "libintelxevenc.dylib", "libavcodec.63.dylib", "libavutil.61.dylib"] { try? fm.removeItem(atPath: inst + sub + n) }
+        let noCodecs = ssvFrameworksDiffer(installed: inst, layout: lay)
+        fm.createFile(atPath: inst + sub + "libvulkan_intel.dylib", contents: Data("other".utf8))
+        let otherMesa = ssvFrameworksDiffer(installed: inst, layout: lay)
+        expect(same.missing.isEmpty && same.different.isEmpty
+               && noCodecs.missing == ["libavcodec.63.dylib", "libavutil.61.dylib", "libintelxeav1dec.dylib", "libintelxevenc.dylib"] && noCodecs.different.isEmpty
+               && otherMesa.different == ["libvulkan_intel.dylib"] && otherMesa.missing.count == 4,
+               "system-volume copy against the package's layout: the same, without the video decoders, another Mesa")
+        try? fm.removeItem(atPath: root)
+    }
 
     let facts = SystemFacts.probe()
     print("facts macOS \(facts.macOS), \(facts.architecture), card \(facts.hasCard), kext \(facts.kextLoaded), metal '\(facts.metalDevice)', sip '\(facts.sipText)', installed \(facts.installedVersion ?? "-"), zink \(facts.zinkInstalled)/\(facts.zinkGlobal)")

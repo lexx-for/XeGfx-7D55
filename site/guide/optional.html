@@ -218,9 +218,9 @@ sudo ./ssv-install.sh --apply</code></pre></li>
             <ol>
               <li>Download and unpack the package:
 <pre><code>cd ~/Downloads
-curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-zink-gl.zip
-ditto -x -k intel-gpu-macos-driver-0.1.7-zink-gl.zip .
-cd intel-gpu-macos-driver-0.1.7-zink-gl</code></pre></li>
+curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-zink-gl.zip
+ditto -x -k intel-gpu-macos-driver-0.1.8-zink-gl.zip .
+cd intel-gpu-macos-driver-0.1.8-zink-gl</code></pre></li>
               <li>Install it:
 <pre><code>sudo ./install.sh                <span class="c"># /Library/IntelXe/GL and the Vulkan loader; backs up what it replaces</span></code></pre></li>
               <li>Test it:
@@ -233,9 +233,9 @@ cd intel-gpu-macos-driver-0.1.7-zink-gl</code></pre></li>
             <ol>
               <li>Paketi indirip arşivden çıkarın:
 <pre><code>cd ~/Downloads
-curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-zink-gl.zip
-ditto -x -k intel-gpu-macos-driver-0.1.7-zink-gl.zip .
-cd intel-gpu-macos-driver-0.1.7-zink-gl</code></pre></li>
+curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-zink-gl.zip
+ditto -x -k intel-gpu-macos-driver-0.1.8-zink-gl.zip .
+cd intel-gpu-macos-driver-0.1.8-zink-gl</code></pre></li>
               <li>Kurun:
 <pre><code>sudo ./install.sh                <span class="c"># /Library/IntelXe/GL ve Vulkan yükleyicisi; değiştirdiklerini yedekler</span></code></pre></li>
               <li>Deneyin:
@@ -279,8 +279,8 @@ cd intel-gpu-macos-driver-0.1.7-zink-gl</code></pre></li>
         <ol>
           <li>Unpack and install the package:
 <pre><code>cd ~/Downloads
-ditto -x -k intel-gpu-macos-driver-0.1.7-vulkan.zip .
-cd intel-gpu-macos-driver-0.1.7-vulkan
+ditto -x -k intel-gpu-macos-driver-0.1.8-vulkan.zip .
+cd intel-gpu-macos-driver-0.1.8-vulkan
 sudo ./install.sh                   <span class="c"># /Library/IntelXe/Vulkan; backs up what it replaces</span></code></pre></li>
           <li>Test it:
 <pre><code>./install.sh --test                 <span class="c"># a window with 120 frames through the provider: PASS</span></code></pre></li>
@@ -302,8 +302,8 @@ $V check "/Applications/Wine Stable.app"   <span class="c"># which Vulkan librar
         <ol>
           <li>Paketi arşivden çıkarıp kurun:
 <pre><code>cd ~/Downloads
-ditto -x -k intel-gpu-macos-driver-0.1.7-vulkan.zip .
-cd intel-gpu-macos-driver-0.1.7-vulkan
+ditto -x -k intel-gpu-macos-driver-0.1.8-vulkan.zip .
+cd intel-gpu-macos-driver-0.1.8-vulkan
 sudo ./install.sh                   <span class="c"># /Library/IntelXe/Vulkan; değiştirdiklerini yedekler</span></code></pre></li>
           <li>Deneyin:
 <pre><code>./install.sh --test                 <span class="c"># sağlayıcı üzerinden 120 karelik bir pencere: PASS</span></code></pre></li>
@@ -387,6 +387,10 @@ $V check "/Applications/Wine Stable.app"   <span class="c"># o Wine'ın açtığ
       <details class="fold"><summary><span lang="en">Already using another HiDPI tool?</span><span lang="tr">Başka bir HiDPI aracı mı kullanıyorsunuz?</span></summary><div>
         <p lang="en">Your monitor already has an override from another tool (one-key-hidpi and the like)? Then <code>hidpi.sh</code> leaves it alone and stops: remove it first.</p>
         <p lang="tr">Monitörünüz için başka bir aracın (one-key-hidpi vb.) yazdığı bir ayar zaten var mı? O zaman <code>hidpi.sh</code> ona dokunmaz ve durur: önce o ayarı kaldırın.</p>
+      </div></details>
+      <details class="fold"><summary><span lang="en">A small wallpaper in the corner after a restart?</span><span lang="tr">Yeniden başlattıktan sonra köşede küçük bir duvar kağıdı mı var?</span></summary><div>
+        <p lang="en">While the modes are on, macOS starts the desktop in the 1280x720 size and switches to your size only once you are logged in. For about 10 seconds a half-size copy of the wallpaper can sit in the top-left quarter of the screen, over other windows, until the Dock catches up. This comes from macOS, and nothing in the override changes it. If it bothers you and you don't use a HiDPI size, turn the modes off.</p>
+        <p lang="tr">Modlar açıkken macOS masaüstünü 1280x720 boyutunda başlatır, sizin boyutunuza ancak oturum açıldığında geçer. Yaklaşık 10 saniye boyunca ekranın sol üst çeyreğinde, diğer pencerelerin üstünde duvar kağıdının yarım boyutlu bir kopyası kalabilir; Dock yetişince kaybolur. Bu macOS'tan gelir, ekran ayarında bunu değiştiren bir şey yok. Rahatsız ediyorsa ve HiDPI boyutu kullanmıyorsanız modları kapatın.</p>
       </div></details>
       <details class="fold why"><summary><span lang="en">Which sizes, and how they work</span><span lang="tr">Hangi boyutlar, nasıl çalışıyor</span></summary><div>
         <div lang="en"><p>On a 2560x1440 monitor the sizes are 2048x1152, 1920x1080, 1706x960, 1600x900 and 1280x720. They run at the monitor's full refresh rate (180 Hz and Variable on the test monitor): macOS draws at twice the size and the GPU scales each frame down to the panel.</p><p>The override goes where other HiDPI tools put theirs (<code>/Library/Displays/Contents/Resources/Overrides</code>).</p></div>

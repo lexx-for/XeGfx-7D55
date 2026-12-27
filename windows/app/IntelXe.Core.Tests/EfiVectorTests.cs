@@ -164,14 +164,19 @@ public sealed class EfiVectorTests
         return $@"PCI\VEN_{p[0].ToUpperInvariant()}&DEV_{p[1].ToUpperInvariant()}&SUBSYS_00000000&REV_00\4&0&0&0008";
     }
 
-    /// Device Manager's Location path: the port's ACPI names, then one PCI part per level down to the GPU ("none": the
-    /// port is a PCI part too).
+    /// Device Manager's Location path: the port's ACPI names, then one PCI part per level down to the GPU. ROOT#PCI(DDFF):
+    /// the port is that PCI part below the root port ROOT; "none": the port and the root port above it are PCI parts.
     static string LocationPath(string port, long levels)
     {
         var parts = new List<string>();
         long pci = levels;
-        if (port == "none") { parts.AddRange(["ACPI(_SB_)", "ACPI(PC00)"]); pci = levels + 1; }
-        else parts.AddRange(port.TrimStart('\\').Split('.').Select(s => $"ACPI({s.PadRight(4, '_')})"));
+        if (port == "none") { parts.AddRange(["ACPI(_SB_)", "ACPI(PC00)"]); pci = levels + 2; }
+        else
+        {
+            var hash = port.IndexOf('#');
+            parts.AddRange((hash < 0 ? port : port[..hash]).TrimStart('\\').Split('.').Select(s => $"ACPI({s.PadRight(4, '_')})"));
+            if (hash >= 0) parts.Add(port[(hash + 1)..]);
+        }
         for (int i = 0; i < pci; i++) parts.Add("PCI(0000)");
         return string.Join("#", parts);
     }
@@ -301,7 +306,12 @@ public sealed class EfiVectorTests
     public void CpuNames()
     {
         foreach (Dictionary<string, object> c in List(file.Value.Root, "cpus"))
-            Assert.True(EfiFolder.HybridCpu(file.Value.Rules, (string)c["cpu"]) == (bool)c["hybridpm"], $"{c["cpu"]}: the vectors say {c["hybridpm"]}");
+        {
+            // "model": the CPU's own Intel family 6 model where the tool reads one; without it the name decides
+            int model = c.TryGetValue("model", out var m) ? Convert.ToInt32(m) : 0;
+            Assert.True(EfiFolder.HybridCpu(file.Value.Rules, (string)c["cpu"], model) == (bool)c["hybridpm"], $"{c["cpu"]} (model {model}): the vectors say {c["hybridpm"]}");
+            Assert.True(CpuInfo.IsHybrid((string)c["cpu"], model) == (bool)c["hybridpm"], $"CpuInfo.IsHybrid, {c["cpu"]} (model {model}): the vectors say {c["hybridpm"]}");
+        }
     }
 
     [Fact]

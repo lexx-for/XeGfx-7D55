@@ -215,8 +215,12 @@ int  nvmtl_vk_init(void);
 /* Implicit IOSurface synchronization on the GPU (IntelXe.kext surface fences through Mesa ANV): 1 when available. */
 int  nvmtl_vk_isync(void);
 /* c's submission writes (write=1) or reads surface sid: it waits for the surface's fences on the GPU and its own fence is
-   attached to the surface. Up to 8 per submission; returns 0, or -1 when it could not be recorded (not available, full). */
+   attached to the surface. 64 per submission inline, more on the heap (nvmtl_isync_list.h); returns 0, or -1 when it could
+   not be recorded (not available, out of memory, past 65536). */
 int  nvmtl_vk_cmd_surface_use(nvk_cmdbuf *c, uint32_t sid, int write);
+/* a surface a part could not track because one of its own tables was full (NVMTLEventSync.m: vpub, fold): counted with the
+   implicit-sync drops ("dropped N" in the implicit sync line) */
+void nvmtl_vk_isync_count_dropped(void);
 /* CPU wait for surface sid's fences (writer: also its readers), up to timeout_ms: 0 done or nothing to wait for, 1 timed
    out, -1 not available */
 int  nvmtl_vk_surface_cpu_wait(uint32_t sid, int writer, unsigned timeout_ms);
@@ -405,6 +409,7 @@ int  nvmtl_vk_submit_begin_at(nvk_cmdbuf *c, nvmtl_inflight *f, const char *who)
 #define nvmtl_vk_submit_wait(c) nvmtl_vk_submit_wait_at((c), __func__)
 #define nvmtl_vk_submit_begin(c, f) nvmtl_vk_submit_begin_at((c), (f), __func__)
 int  nvmtl_vk_submit_finish(nvmtl_inflight *f);
+void nvmtl_vk_fence_reset_spent(void);   // dispatchlat NVMTL_FENCE_RESET_LATE: reset the spent submit fences (after a completion is published)
 /* GPU reset recovery: submit/finish return -2 backend down, -3 lost (this one saw the loss; the device was recovered),
    -4 lost (in flight across a recovery), -5 its fence gave up with no loss reported. Counters for tests and logs. */
 int  nvmtl_vk_recover_counts(unsigned *recoveries, unsigned *gen, unsigned long long *hang, unsigned long long *victim);
@@ -540,6 +545,9 @@ void nvmtl_vk_cmd_draw_indexed_indirect_n(nvk_cmdbuf *c, nvk_buffer *idx, size_t
                                           uint32_t n, uint32_t stride);
 void nvmtl_vk_cmd_dispatch_indirect(nvk_cmdbuf *c, nvk_pipeline *p, nvk_buffer *b, size_t off);
 void nvmtl_vk_cmd_barrier(nvk_cmdbuf *c);
+/* yuv422: packed 4:2:2 rows (GBGR422 / BGRG422, Metal format 240 / 241) of src at src_off, pitch bytes apart, decoded into
+   w*h RGBA8 words in dst by a compute pass outside a render pass; -1 when refused (nvmtl_y422_convert_check) */
+int nvmtl_vk_cmd_y422_convert(nvk_cmdbuf *c, nvk_buffer *src, size_t src_off, size_t pitch, nvk_buffer *dst, uint32_t w, uint32_t h, uint32_t mtl_format);
 void nvmtl_vk_buffer_destroy(nvk_buffer *b);
 void nvmtl_vk_image_destroy(nvk_image *i);
 int nvmtl_vk_defer_image_free(nvk_image *img, nvk_buffer *buf);   /* svfix2: free after the submissions made so far; 0 = not deferred */

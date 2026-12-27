@@ -11,8 +11,8 @@
 **Intel Arc ekran kartlarını macOS'ta çalıştıran bir Metal sürücüsü.** Kartı Linux'taki `xe` sürücüsünün yaptığı gibi
 ayağa kaldırıyor, üzerinde Mesa'nın Vulkan sürücüsünü (ANV) çalıştırıyor ve Metal'i Vulkan'ın üzerine kuruyor. Böylece
 masaüstü (WindowServer), Metal uygulamaları ve oyunlar, VideoToolbox video işleri Intel kartta çalışıyor. Bugün
-**Arc B580** ile **macOS 26 Tahoe**'da çalışıyor (x86_64, OpenCore); aynı yongayı taşıyan **Arc B570** de destekleniyor,
-ancak bizim tarafımızda test edilmedi.
+**Arc B580** ile **macOS 26 Tahoe**'da çalışıyor (x86_64, OpenCore); aynı yongayı taşıyan **Arc B570**'i biz test
+etmedik, ama bir kullanıcının bildirdiğine göre çalışıyor (issue #1, AMD Ryzen 5 5600 ve B550 anakartta).
 
 <p align="center">
   <img src="docs/images/about-this-mac.png" width="27%" alt="Bu Mac Hakkında: Intel Arc B580, 12 GB">
@@ -21,13 +21,13 @@ ancak bizim tarafımızda test edilmedi.
 
 | | Arc B580'de (macOS 26.7.1) |
 |---|---|
-| Masaüstü | GPU'da çiziliyor; 180 Hz monitörde pencere sürüklerken 165 fps, VRR, isteğe bağlı HiDPI modları |
-| Geekbench 7 | Metal **95,7k** · OpenCL **85,5k** (0.1.4; aynı kartın Windows'taki Vulkan / OpenCL skorlarının %86 / %79'u) |
+| Masaüstü | GPU'da çiziliyor; 180 Hz monitörde pencere sürüklerken 165 fps, VRR (0.1.7'ye kadar takılıyordu; 0.1.8'in düzeltmesi henüz doğrulanmadı: bilinen sorunlar), isteğe bağlı HiDPI modları |
+| Geekbench 7 | Metal **96,8k–99,5k** · OpenCL **87,1k–91,6k** (0.1.7, 16 Kasım; aynı kartın Windows'taki Vulkan / OpenCL skorlarının %87–90 / %80–84'ü) |
 | Video | H.264 / HEVC / AV1 / VP9 çözme bit bit doğru ve 4K'ya kadar Windows'tan hızlı; H.264 / HEVC / AV1 kodlama |
-| Vulkan uyumluluk testi | 3,15 milyon vaka, hiç takılmadan: 1,77 milyonu geçti, 84'ü başarısız |
+| Vulkan uyumluluk testi | 3,15 milyon vaka, GPU hiç takılmadan: 1,77 milyonu geçti, 84'ü başarısız; 50 zaman aşımı GPU'dan değil, işlemcideki gölgelendirici derlemesinin süre sınırından |
 
 > [!WARNING]
-> **Deneysel bir proje.** İki kart destekleniyor (B580, B570), yalnız B580 test edildi, tek bir makinede. Kurmak için sistem güvenliğinin
+> **Deneysel bir proje.** Yalnız B580 test edildi, tek bir makinede; bir kullanıcı B570'in bir AMD Ryzen anakartta çalıştığını bildirdi. Kurmak için sistem güvenliğinin
 > gevşetilmesi gerekiyor (SIP ve AMFI ayarları, imzasız kext'ler); hatalı bir derleme Mac'in açılmasını engelleyebilir.
 > Denemeden önce çalışan bir OpenCore EFI'sini USB bellekte hazır tutun. Sürümler Apple tarafından imzalı değildir ve
 > destek verilmez; 0.1.4'ten itibaren her sürümün checksum listesi projenin kendi anahtarıyla imzalanıyor ve IntelXe
@@ -37,13 +37,13 @@ ancak bizim tarafımızda test edilmedi.
 
 | | Desteklenen | Not |
 |---|---|---|
-| Ekran kartı | Intel Arc **B580** (8086:E20B); 0.1.4'ten beri Arc **B570** (8086:E20C); bir sonraki sürümden itibaren Arc **Pro B60** (8086:E211) ve **Pro B50** (8086:E212) | B570, Pro B60 ve Pro B50 test edilmedi, raporlarınızı bekliyoruz. Arc **Pro B70** (8086:E223, BMG-G31) yalnızca test boot-arg'ı `-intelxe_allow_g31` ile başlıyor. Diğer Intel kartları için [Projenin durumu](#projenin-durumu) bölümüne bakın; bir kart gerçekten çalışmadan onun için hiçbir şey iddia etmiyoruz. |
+| Ekran kartı | Intel Arc **B580** (8086:E20B); 0.1.4'ten beri Arc **B570** (8086:E20C); 0.1.5'ten beri Arc **Pro B60** (8086:E211) ve **Pro B50** (8086:E212) | B570 bir kullanıcının bildirdiğine göre çalışıyor (issue #1), biz test etmedik; Pro B60 ve Pro B50 test edilmedi, raporlarınızı bekliyoruz. Arc **Pro B70** (8086:E223, BMG-G31) yalnızca test boot-arg'ı `-intelxe_allow_g31` ile başlıyor. Diğer Intel kartları için [Projenin durumu](#projenin-durumu) bölümüne bakın; bir kart gerçekten çalışmadan onun için hiçbir şey iddia etmiyoruz. |
 | macOS | **26 Tahoe** (26.7.1'de test edildi; bir test eden 0.1.4'ü 26.7.3'te kullanıyor, issue #3); 15 Sequoia (aynı kaynaktan derlendi, Tahoe'ya geçtikten sonra yeniden denenmedi) | Yalnızca x86_64 |
-| Bilgisayar | OpenCore ile çalışan bir PC (test edilen: Z790, i7-14700K) | Above 4G Decoding ve Resizable BAR açık olmalı |
+| Bilgisayar | OpenCore ile çalışan bir PC (test edilen: Z790, i7-14700K; bir kullanıcı Ryzen 5 5600 + B550'de çalıştırıyor, issue #1) | Above 4G Decoding ve Resizable BAR açık olmalı; AMD, OpenCore'un AMD çekirdek yamalarını ister, Windows EFI oluşturucusu da şimdilik yalnızca Intel için EFI yapıyor |
 | Monitör | Karta DisplayPort ile bağlı tek monitör | İkinci monitör henüz desteklenmiyor |
 | Apple Silicon | Hayır | Apple Silicon Mac'lere PCIe ekran kartı takılamıyor |
 
-**Test edecek kişiler arıyoruz.** Bu sürücü şimdiye kadar yalnızca B580'de çalıştı. B570, Pro B60 ve Pro B50 aynı
+**Test edecek kişiler arıyoruz.** Biz bu sürücüyü yalnızca B580'de çalıştırıyoruz; bir kullanıcı onu bir B570'te çalıştırıyor (issue #1). B570, Pro B60 ve Pro B50 aynı
 BMG-G21 yongası ve aynı kodu kullanıyor; sürücü VRAM ve BAR boyutlarını karttan okuyor. Bu kartlardan biri sizde varsa
 kurulumu her zamanki gibi yapın ve her şey çalışsa bile `tools/report/` raporuyla bir issue açın. Pro B70 (BMG-G31) farklı
 bir yonga: çekirdek tarafının açılışı `-intelxe_allow_g31` boot-arg'ıyla denenebilir (Metal henüz yok). Test eden kişinin
@@ -64,7 +64,8 @@ rehber [`release/README-INSTALL.tr.md`](release/README-INSTALL.tr.md)'de (her pa
    eder, değiştirdiği her şeyin yedeğini alır ve kurulumu geri alabilir.
 4. EFI'ye `IntelXe.kext`'i ve kartınızın ACPI yoluna göre uyarlanmış ACPI tablosunu ekleyin, sonra monitör karta
    bağlıyken yeniden başlatın. Bunu bilgisayardaki macOS'tan uygulamanın EFI sayfası ya da `efi.sh` (tabloyu kartınızın
-   ACPI yoluna kendisi uyarlar; 12.-14. nesil hibrit bir Intel işlemcide `HybridPM.kext`'i de Lilu'nun altına ekler)
+   ACPI yoluna kendisi uyarlar; 12.-14. nesil hibrit bir Intel işlemcide ya da bir Core Ultra 200S/200V'de `HybridPM.kext`'i de
+   Lilu'nun altına ekler)
    yapar. Windows'tan **Windows için IntelXe Manager** (`IntelXeManager-SÜRÜM-win-x64.zip`, 0.1.5'te yeni;
    [`windows/`](windows/README.md)) bunu seçtiğiniz EFI'de, bir şeyi değiştirmeden önce her planı göstererek yapar;
    `-efi.zip`'teki `IntelXe-EFI.ps1` betik yolu. Hepsi aynı değişiklikleri tek bir kural dosyasından (`efi-rules.json`)
@@ -111,7 +112,7 @@ Her şeyi kendiniz derlemek isterseniz: [Kaynaktan derleme](#kaynaktan-derleme).
 - **Video:** VideoToolbox üzerinden H.264, HEVC, AV1 ve VP9 çözücüler; H.264, HEVC ve AV1 kodlayıcılar. Hepsi GPU'da;
   QuickTime, OBS, HandBrake ve ffmpeg'in `videotoolbox` kodlayıcıları bunları kullanıyor.
 - **Hatadan toparlanma:** Takılan bir iş yalnızca kendi motorunu sıfırlatıyor; masaüstü çalışmaya devam ediyor.
-- **Hibrit Intel işlemciler (12.-14. nesil; Arrow Lake masaüstü, bir katkıda bulunanın ölçümüyle):** isteğe bağlı `HybridPM.kext` (bir Lilu eklentisi,
+- **Hibrit Intel işlemciler (12.-14. nesil; Core Ultra 200S masaüstü, bir katkıda bulunanın ölçümüyle; Core Ultra 200V, bir katkıda bulunan denedi):** isteğe bağlı `HybridPM.kext` (bir Lilu eklentisi,
   [`kernel/HybridPM/`](kernel/HybridPM/README.md)) macOS'un P çekirdeklerini tam hızında çalıştırmasını sağlıyor;
   sürücünün komut arabelleği başına yaptığı işlemci işi, dolayısıyla GPU da hızlanıyor.
 - **IntelXe Manager:** kurulum yardımcısı, kurma ve geri alma, EFI değişiklikleri, GPU'da Safari, Zink (bütün OpenGL
@@ -143,14 +144,22 @@ Her şeyi kendiniz derlemek isterseniz: [Kaynaktan derleme](#kaynaktan-derleme).
   ilk giriş onları bir kez derliyor.
 - Yeniden başlattıktan sonra giriş ekranında, "Your password is required to log in" yazısının arkasında açık gri bir
   şerit görünüyor.
-- GuC'nin düşük gecikme ipucu (bir uygulamanın işi sürerken GPU saatini yüksek tutar) 0.1.4'ten beri varsayılan olarak
-  kapalı: açıkken, uzun bir boşta kalmanın ardından gelen ilk ağır iş 6 testin 3'ünde bir GPU hatasıyla
-  (`MEMORY_CAT_ERROR`, nedeni henüz bilinmiyor) bitti. Kapalı olması biraz hıza mal oluyor: açıkken daha önceki bir test
-  derlemesi Metal 97,7k ve OpenCL 90,1k–92,5k aldı; Geekbench'in Background Blur ve Super Resolution testleri GPU
-  saatine duyarlı. Açmak için: uygulamanın *Güç ve uygulama* sayfasında *Uygulamalar için hızlı GPU yanıtı* ya da
-  `/Library/GPUBundles/NVMTLDriver.low-latency` dosyası.
-- Doğrudan gönderim (işler daha hızlı başlıyor; aşağıdaki 97,2k / 92,9k) uzun süre gözetimsiz çalışana kadar isteğe
-  bağlı: `sudo sysctl debug.intelxe.direct=1`, bir sonraki yeniden başlatmaya kadar geçerli.
+- Geekbench'in Background Blur ve Super Resolution testleri, diğer GPU testlerinden daha fazla Windows'un gerisinde.
+  Bu testleri GPU değil gecikme sınırlıyor (Background Blur sırasında GPU zamanın yaklaşık %11-12'sinde meşgul; kalan
+  zamanın çoğu Geekbench'in kendi beklemeleri); sürücü tarafında hızlı bir çözüm henüz bilinmiyor. 0.1.4'ten beri
+  varsayılan olarak kapalı olan GuC düşük gecikme ipucu artık bir kazanç sağlamıyor (17 Kasım: OpenCL kapalıyken
+  85,6k / 86,9k, açıkken 86,3k / 86,5k); isteğe bağlı kalıyor (uygulamanın *Güç ve uygulama* sayfasında *Uygulamalar
+  için hızlı GPU yanıtı* ya da `/Library/GPUBundles/NVMTLDriver.low-latency` dosyası).
+- Yenileme hızı *Değişken* seçiliyken animasyonlar takılıyordu (17 Kasım, IntelXe Manager'ın akıcılık testi:
+  Değişken'de 4-49 fps, sabit 180 Hz'te 179,9; 0.1.7'de de var). 0.1.8, Değişken yenileme penceresini çalışırken sabit
+  tutuyor; B580'de henüz doğrulanmadı (`sudo sysctl debug.intelxefb_vrr_window=2` eski davranışı geri getirir). Hâlâ
+  takılıyorsa sabit bir yenileme hızı kullanın.
+- Safari açıkken Geekbench 7 OpenCL sırasında bir GPU hatası (`MEMORY_CAT_ERROR`): 0.1.8'in çekirdek sürücüsüyle çok
+  daha seyrek, ama tamamen gitmedi (17 Kasım: yaklaşık 45 koşuda 4 hata, 0.1.7'de 6 koşunun 5'i); olası nedenler
+  deneniyor.
+- İsteğe bağlı HiDPI modları açıkken, yeniden başlattıktan sonraki ilk ~10 saniyede ekranın sol üst çeyreğinde yarım
+  boyutlu bir duvar kağıdı görünüyor: macOS, varsayılan 1280x720 2x boyutunda başlıyor ve seçilen boyutu ancak oturum
+  açıldıktan sonra uyguluyor.
 - Metal'i ilk kez bir VideoToolbox kodlamasıyla açan komut satırı araçları (ffmpeg gibi) ilk oturumda kodlayıcılarımızı
   göremiyor. Metal'i önce açan uygulamalarda (OBS, QuickTime, HandBrake) bu sorun yok.
 
@@ -160,7 +169,7 @@ Aynı makinede aynı kart; Intel'in Windows sürücüsü ve bu sürücü ([büt�
 
 | | Windows | macOS (bu sürücü) |
 |---|---|---|
-| Geekbench 7 GPU | Vulkan 111 056 · OpenCL 108 544 | Metal 95,7k · OpenCL 85,5k (isteğe bağlı doğrudan gönderimle 97,2k / 92,9k) |
+| Geekbench 7 GPU | Vulkan 111 056 · OpenCL 108 544 | Metal 96,8k–99,5k · OpenCL 87,1k–91,6k (0.1.7) |
 | 4K'ya kadar video çözme | referans | bit bit doğru ve daha hızlı |
 | Intel QSV'ye göre kodlama kalitesi (BD-rate) | referans | HEVC ve AV1'de daha iyi; H.264'te fark %1,5'in altında |
 | Minecraft Java 1.21.1, Sodium + Iris + BSL (HIGH), pencereli, aynı nokta | 214–218 fps (Intel'in OpenGL'i) | 197–205 fps (Zink) |
@@ -263,8 +272,9 @@ sürüm numarasını taşıyor. Kext'ler ve Metal sürücüsü ise kendilerini e
 **Bu Intel'in ya da Apple'ın resmi sürücüsü mü?** Hayır. Bağımsız bir proje; Intel, Apple ya da NullMoth Systems ile
 bağlantısı yok.
 
-**Arc A serisi kartım, başka bir B serisi kart ya da işlemcinin kendi grafiği çalışır mı?** Arc B570 dışında henüz değil
-(B570 0.1.4'ten beri destekleniyor, bizim tarafımızda test edilmedi). Yalnızca B580 ve B570 destekleniyor;
+**Arc A serisi kartım, başka bir B serisi kart ya da işlemcinin kendi grafiği çalışır mı?** B580'in yongasını
+taşıyan diğer kartlar dışında henüz değil: Arc B570 (0.1.4'ten beri; biz test etmedik, bir kullanıcının bildirdiğine
+göre çalışıyor) ile Arc Pro B60 ve Pro B50 (0.1.5'ten beri, test edilmedi) destekleniyor. Yalnızca bu BMG-G21 kartları destekleniyor;
 [durum tablosu](#projenin-durumu) diğer kartların bunlarla ne kadar kodu paylaştığını gösteriyor. Kext diğer aileleri
 Linux `xe_pci.c` gibi tanımlıyor ve açılışta tek bir günlük satırıyla reddediyor; her birinin hâlâ neye ihtiyacı
 olduğu [DESIGN-platforms.md](docs/design/DESIGN-platforms.md)'de.

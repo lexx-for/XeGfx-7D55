@@ -1,7 +1,8 @@
 # HybridPM: CPU clocks for hybrid Intel CPUs (`io.github.yusufklncc.HybridPM`, HybridPM.kext)
 
 A small [Lilu](https://github.com/acidanthera/Lilu) plugin for 12th to 14th generation Intel Core desktop and laptop
-CPUs (Alder Lake and Raptor Lake, with performance and efficiency cores) and Core Ultra 200S desktop CPUs (Arrow Lake). It is not part of the GPU driver, but without
+CPUs (Alder Lake and Raptor Lake, with performance and efficiency cores), Core Ultra 200S desktop CPUs (Arrow Lake) and
+Core Ultra 200V laptop CPUs (Lunar Lake). It is not part of the GPU driver, but without
 it macOS runs these CPUs well below their clocks, and the GPU driver spends a lot of CPU time per command buffer, so the
 GPU looks slow too.
 
@@ -56,10 +57,11 @@ P-cores and E-cores both count in smaller units:
 | 0xBA | `RAPTORLAKE_P` | 13th gen laptop (H, P, U) |
 | 0xBF | `RAPTORLAKE_S` | some 13th/14th gen desktop i3/i5 models |
 | 0xC6 | `ARROWLAKE` | Core Ultra 200S desktop (e.g. Core Ultra 7 265K/KF): P-cores 62.5 MHz, E-cores ~70.8 MHz per unit, measured from Linux CPPC on a 265KF; both core types are converted |
+| 0xBD | `LUNARLAKE_M` | Core Ultra 200V laptop (e.g. Core Ultra 5 228V): P-cores 86.957 MHz per unit (Linux `HYBRID_SCALING_FACTOR_LNL`), LP-E cores 100 MHz; tested by a contributor (PR #13) |
 
 `0xBE` (`ALDERLAKE_N`, N100 and the like) is listed as well but has efficiency cores only, so the hybrid check already
-leaves it alone. Other Core Ultra models (Meteor Lake 0xAA/0xAC, Arrow Lake H/U 0xC5/0xB5, Lunar Lake 0xBD, Panther Lake 0xCC)
-use other or unmeasured units (Linux: 80 MHz for Meteor Lake, 86.957 MHz for Lunar Lake) and is left alone, as is any model not
+leaves it alone. Other Core Ultra models (Meteor Lake 0xAA/0xAC, Arrow Lake H/U 0xC5/0xB5, Panther Lake 0xCC)
+use other or unmeasured units (Linux: 80 MHz for Meteor Lake) and are left alone, as is any model not
 listed, any CPU that is not hybrid (an i5-12400 with P-cores only, every CPU before 12th gen) and any non-Intel CPU.
 On those the plugin does nothing: it routes nothing, reads and writes no MSR, logs one line (`HybridPM hpm: off: ...`)
 and shows the reason:
@@ -77,9 +79,13 @@ does not hide it.
 
 It ships in the release's `-efi.zip` and macOS package (`EFI/OC/Kexts/HybridPM.kext`, with `hpmstat`). On macOS,
 stage 4 of the install guide adds it: `efi.sh` and IntelXe Manager's EFI page copy it and put its `Kernel > Add` entry
-right below `Lilu.kext`'s when the CPU's name is one of these models, and leave it out with a note when the EFI does
-not load Lilu (Lilu is required and not shipped here). The Windows EFI tool (`IntelXe-EFI.ps1`) does the same, by the
-name of the CPU of the PC it runs on (checked on macOS against `efi.sh`, not yet run on Windows). By hand, see the
+right below `Lilu.kext`'s for these CPUs, and leave it out with a note when the EFI does not load Lilu (Lilu is
+required and not shipped here). They go by the CPU's model where macOS reports the real one (0xBD and 0xC6 need no
+name; under OpenCore's `Cpuid1Data` `machdep.cpu.model` is a made-up one), otherwise by its name (`efi-rules.json`
+`hybridpm`: i3/i5/i7/i9 12xxx-14xxx with E-cores, Core Ultra 2xx with K, KF, F, T or no letter, and 2xxV). The
+Windows EFI tool (`IntelXe-EFI.ps1`) and IntelXe Manager for Windows do the same, by the model (CPUID or
+`Win32_Processor.Description`) and name of the CPU of the PC they run on (checked on macOS against `efi.sh`, not yet
+run on Windows). By hand, see the
 install guide's *Hybrid Intel CPUs* section.
 
 ## Controls

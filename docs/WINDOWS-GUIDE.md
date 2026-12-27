@@ -9,7 +9,7 @@ into the EFI. Each section below is one step of the app, in the app's own order.
 [`release/README-INSTALL.md`](../release/README-INSTALL.md) (also in every release package and on the
 [project site](https://yusufklncc.github.io/intel-gpu-macos-driver/guide/)), has the details behind each step.
 
-The app is new in release **0.1.5** (`IntelXeManager-0.1.5-win-x64.zip`). Experimental, unsigned and unsupported: it
+The app came with release **0.1.5**; the current one is `IntelXeManager-0.1.8-win-x64.zip`. Experimental, unsigned and unsupported: it
 prepares a PC to boot an operating system its maker never meant it to run. Read the status note first.
 
 > **Status, 14 November 2026.** On a Windows 11 test PC with the Arc B580: the app runs, in English and Turkish; the
@@ -40,12 +40,18 @@ prepares a PC to boot an operating system its maker never meant it to run. Read 
 
 ## What you need
 
-- **The card:** an Intel Arc **B580** (the card the driver is tested on) or **B570** (the same chip; supported, not yet
-  tested by anyone: please report how it goes). The Pro B60 and Pro B50 are matched too, untested. **One monitor, on
+- **The card:** an Intel Arc **B580** (the card the driver is tested on) or **B570** (the same chip; works by a user's
+  report, on a Ryzen 5 5600 + B550 board, issue #1; not tested by the project). The Pro B60 and Pro B50 are matched
+  too, untested: please report how it goes. **One monitor, on
   the card's DisplayPort.** An integrated GPU is not needed; macOS is installed on the Arc card alone.
-- **The CPU:** Intel, x86_64, one that macOS 26 Tahoe or 15 Sequoia runs on. The driver was tested on a 14th gen Core
-  (i7-14700K); 12th to 14th gen hybrid CPUs get `HybridPM.kext` in step 6. An AMD CPU is refused: the EFI builder makes
-  EFIs for Intel CPUs only, and the driver was never tried on AMD.
+- **The CPU:** x86_64, one that macOS 26 Tahoe or 15 Sequoia runs on. The driver was tested on a 14th gen Core
+  (i7-14700K); 12th to 14th gen hybrid CPUs and Core Ultra 200S/200V get `HybridPM.kext` in step 6. **AMD:** a user runs the driver on a Ryzen 5
+  5600 with a B550 board (issue #1), but the EFI builder makes EFIs for Intel CPUs only so far (an AMD EFI needs the
+  AMD Vanilla kernel patches, which its pinned downloads do not hold yet). On AMD, make the EFI with OpCore Simplify or
+  the Dortania guide, mark step 3 of *Set up* as made another way, and add the driver's part on the EFI page.
+- **Not in a virtual machine:** run the app on the PC itself. In a Windows VM its facts are the VM's, and the builder
+  makes EFIs for real PCs only; for macOS in a VM with the card passed through, see the install guide's notes on
+  virtual machines (README-INSTALL.md).
 - **The board:** a desktop board that OpenCore boots macOS on. The tested one is an ASUS Z790; the EFI builder's checks
   also passed with reports of B660 and Z490 boards (built, not booted). macOS does not see disks behind Intel VMD,
   RST or RAID: AHCI (step 2); VMD left on stops the build.
@@ -62,13 +68,13 @@ prepares a PC to boot an operating system its maker never meant it to run. Read 
 ## Download and first start
 
 1. From the [release page](https://github.com/yusufklncc/intel-gpu-macos-driver/releases) download
-   `IntelXeManager-0.1.5-win-x64.zip` (about 83 MB) and `intel-gpu-macos-driver-0.1.5-efi.zip` (the driver's EFI
+   `IntelXeManager-0.1.8-win-x64.zip` (about 87 MB) and `intel-gpu-macos-driver-0.1.8-efi.zip` (the driver's EFI
    pieces, needed in step 6).
-2. **Check the app's zip first.** Its SHA-256 must be the one listed in `intel-gpu-macos-driver-0.1.5.sha256` on the
+2. **Check the app's zip first.** Its SHA-256 must be the one listed in `intel-gpu-macos-driver-0.1.8.sha256` on the
    same release page. In PowerShell, in your Downloads folder:
 
    ```powershell
-   Get-FileHash .\IntelXeManager-0.1.5-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\IntelXeManager-0.1.8-win-x64.zip -Algorithm SHA256
    ```
 
    Compare the long hex string with the list's line for that file. Do not run a copy from anywhere but the release page.
@@ -76,7 +82,7 @@ prepares a PC to boot an operating system its maker never meant it to run. Read 
    `C:\IntelXe` (not a OneDrive folder, and not straight from inside the zip: Explorer can open a zip like a folder, but
    the app then finds neither its EFI builder nor its tools). Nothing is installed: the folder (about 205 MB) carries
    .NET, the Windows App SDK and the EFI builder's Python.
-4. Start `IntelXeManager.exe` in `IntelXeManager-0.1.5-win-x64`.
+4. Start `IntelXeManager.exe` in `IntelXeManager-0.1.8-win-x64`.
 
 **SmartScreen.** The app is not signed with a code-signing certificate (the project has none), so Windows does not
 know its publisher. On the first start SmartScreen may say **"Windows protected your PC"**: click **More info**, then
@@ -125,8 +131,8 @@ The sidebar, top to bottom. This guide uses the English names; the Turkish ones 
 **Set up** is where to start. It lists *1. This PC*, *2. BIOS settings*, *3. Build the EFI*, *4. The installer USB
 stick* and *5. After macOS is installed*, marks each **Done**, **Next** or **Blocked**, and opens the page that does
 the work. It writes only its progress into the app's settings file; *Do this step again* and *Start over* change
-nothing on any disk. If the PC has no supported card, or the CPU is not Intel, step 1 says so and the rest stays
-blocked.
+nothing on any disk. If the PC has no supported card, or Windows runs in a virtual machine, step 1 says so and the
+rest stays blocked. With an AMD CPU only step 3 is blocked; *I made the EFI another way* marks it done.
 
 ## Step 1: Check this PC (Overview)
 
@@ -142,7 +148,7 @@ lists each item with **OK**, **Warning** or **Problem** and one line on what it 
   seated and powered, and that Above 4G decoding and Resizable BAR are on (step 2). Another Intel GPU is named as not
   supported yet.
 - **Processor** and **HybridPM.kext:** the CPU's name, generation and P-/E-cores; *Needed* on a 12th-14th gen CPU
-  with efficiency cores (stage 4 adds it), *Not needed* otherwise.
+  with efficiency cores or a Core Ultra 200S/200V (stage 4 adds it), *Not needed* otherwise.
 - **Motherboard:** maker and model; any board OpenCore supports.
 - **Firmware mode:** must be *UEFI*. *Legacy BIOS (CSM)* means Windows itself started in legacy mode: step 2 has the
   way out (MBR2GPT) before CSM goes off.
@@ -302,12 +308,12 @@ safety rule.
 1. **The build's notes first.** Typically: map the USB ports (USBToolBox, on Windows) and replace `UTBDefault.kext`
    with your map; on CPUs where the build turned `CpuTopologyRebuild.kext` off for the install, turn it back on with
    the boot-arg `ctrsmt=off` and remove `-v`, as on the test machine. These are config.plist edits outside the app.
-2. **Stage 3, on macOS: the driver.** Install **IntelXe Manager** for macOS (`IntelXe-Manager-0.1.5.zip`) and follow
+2. **Stage 3, on macOS: the driver.** Install **IntelXe Manager** for macOS (`IntelXe-Manager-0.1.8.zip`) and follow
    its setup assistant: [Quick start](QUICKSTART.md), or the site's
    [From macOS](https://yusufklncc.github.io/intel-gpu-macos-driver/guide/driver.html). It downloads the package for
    your macOS, checks its signature and installs the driver. **Do not restart yet.**
 3. **Stage 4: the EFI.** `IntelXe.kext`, `SSDT-ARCOFF.aml` (adapted to your card's ACPI path) and, on a 12th-14th gen
-   hybrid CPU, `HybridPM.kext`, then restart. Two ways:
+   hybrid CPU or a Core Ultra 200S/200V, `HybridPM.kext`, then restart. Two ways:
    - **On macOS (recommended):** IntelXe Manager's EFI page, *Make these changes*. It reads the card's ACPI path
      itself and changes the EFI OpenCore booted from.
    - **From Windows, with this app:** after stage 3 shut macOS down (do not start it again before stage 4), start

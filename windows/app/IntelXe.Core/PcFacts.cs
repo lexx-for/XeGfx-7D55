@@ -11,6 +11,8 @@ public sealed class PcFacts
 {
     public List<GpuInfo> Gpus { get; init; } = [];
     public string CpuName { get; set; } = "";
+    /// the CPU's Intel family 6 model (CPUID leaf 1, GenuineIntel only); 0 when unknown, another vendor or family
+    public int CpuModel { get; set; }
     /// performance and efficiency cores by the cores' efficiency class (GetLogicalProcessorInformationEx); null when unknown
     public int? PerformanceCores { get; set; }
     public int? EfficiencyCores { get; set; }
@@ -26,6 +28,8 @@ public sealed class PcFacts
     /// why the EFI partitions could not be listed; null when they were
     public string? EspError { get; set; }
     public bool IsAdministrator { get; set; }
+    /// the hypervisor's name when Windows runs in a virtual machine (VirtualMachine.Detect); null on a real PC or unknown
+    public string? Hypervisor { get; set; }
 
     // ---- for the BIOS page (BiosSteps), read-only like the rest ----
     /// the storage controllers' names (SCSI/RAID, NVMe and IDE/SATA classes); null when they could not be read
@@ -49,5 +53,5 @@ public sealed class PcFacts
     /// The first other Intel GPU (an Arc the driver does not support yet, or integrated graphics).
     public GpuInfo? OtherIntelGpu => Gpus.FirstOrDefault(g => g.Id?.Vendor == PciId.Intel && SupportedCards.Find(g.Id) is null);
 
-    public bool HybridCpu => CpuInfo.IsHybrid(CpuName);
+    public bool HybridCpu => CpuInfo.IsHybrid(CpuName, CpuModel);
 }

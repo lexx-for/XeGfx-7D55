@@ -1,4 +1,4 @@
-# intel-gpu-macos-driver 0.1.7 for macOS 26 Tahoe (Intel Arc B580 / B570)
+# intel-gpu-macos-driver 0.1.8 for macOS 26 Tahoe (Intel Arc B580 / B570)
 
 [Türkçe](README-INSTALL.tr.md)
 
@@ -15,8 +15,8 @@ What you get when it works:
 - One DisplayPort monitor with VRR, sleep and wake.
 
 Optional: OpenGL through Mesa's zink for LWJGL games such as Minecraft Java (the `-zink-gl.zip`,
-[below](#optional-opengl-through-zink)). For 12th-14th gen hybrid Intel CPUs:
-`HybridPM.kext` ([below](#hybrid-intel-cpus-12th-14th-gen-hybridpmkext)).
+[below](#optional-opengl-through-zink)). For 12th-14th gen hybrid Intel CPUs and
+Core Ultra 200S/200V: `HybridPM.kext` ([below](#hybrid-intel-cpus-12th-14th-gen-core-ultra-200s-and-200v-hybridpmkext)).
 Known issues: the first seconds after login are still less smooth than later (less so from 0.1.3, when WindowServer keeps
 its compiled shaders; the first login after an install compiles them once); a light grey band on the
 login screen after a restart; ffmpeg-style tools that bring Metal up through a VideoToolbox encode miss our encoders in
@@ -28,20 +28,21 @@ Already running an earlier build of this driver? Go to [Upgrading](#upgrading-fr
 
 ## What you need
 
-- A PC that OpenCore can boot macOS on (Intel CPU, x86_64).
+- A PC that OpenCore can boot macOS on (x86_64). Tested with an Intel CPU; an AMD Ryzen works by a user's report
+  ([AMD CPUs](#amd-cpus-and-virtual-machines)).
 - In it, an Arc B580, B570, Pro B60 or Pro B50. An integrated GPU is not needed.
 - **One monitor on the card's DisplayPort**.
 - Any computer with Windows, Linux or macOS, to prepare the USB stick and edit the EFI. You do not need a Mac.
-- Files from the [release page](https://github.com/yusufklncc/intel-gpu-macos-driver/releases/tag/v0.1.7):
+- Files from the [release page](https://github.com/yusufklncc/intel-gpu-macos-driver/releases/tag/v0.1.8):
 
   | File | What | Unpack it on |
   |---|---|---|
-  | `intel-gpu-macos-driver-0.1.7-efi.zip` | the OpenCore pieces: `IntelXe.kext`, `SSDT-ARCOFF.aml` and its source, `HybridPM.kext` (optional, [hybrid Intel CPUs](#hybrid-intel-cpus-12th-14th-gen-hybridpmkext)); `IntelXe-EFI.ps1`, the script that makes stages 2 and 4 on Windows | any system |
-  | `IntelXeManager-0.1.7-win-x64.zip` | IntelXe Manager for Windows: stages 2 and 4 with buttons, a check of the PC and a diagnostics report ([below](#on-windows-intelxe-manager-for-windows)); it takes the `-efi.zip` | Windows 10 or 11 (x64) |
-  | `IntelXe-Manager-0.1.7.zip` | the IntelXe Manager app: stages 3 and 4 (and later updates) with buttons instead of Terminal; it downloads the next file itself | macOS on the PC |
-  | `intel-gpu-macos-driver-0.1.7-tahoe.zip` | everything else, with `install.sh` and `efi.sh` | **macOS on the PC** (stage 3) |
-  | `intel-gpu-macos-driver-0.1.7-zink-gl.zip` | optional: OpenGL through zink for LWJGL games | macOS on the PC, after stage 4 |
-  | `intel-gpu-macos-driver-0.1.7-vulkan.zip` | optional, experimental (when the release has it): Vulkan for Wine games (DXVK, vkd3d-proton) | macOS on the PC, after stage 4 |
+  | `intel-gpu-macos-driver-0.1.8-efi.zip` | the OpenCore pieces: `IntelXe.kext`, `SSDT-ARCOFF.aml` and its source, `HybridPM.kext` (optional, [hybrid Intel CPUs](#hybrid-intel-cpus-12th-14th-gen-core-ultra-200s-and-200v-hybridpmkext)); `IntelXe-EFI.ps1`, the script that makes stages 2 and 4 on Windows | any system |
+  | `IntelXeManager-0.1.8-win-x64.zip` | IntelXe Manager for Windows: stages 2 and 4 with buttons, a check of the PC and a diagnostics report ([below](#on-windows-intelxe-manager-for-windows)); it takes the `-efi.zip` | Windows 10 or 11 (x64) |
+  | `IntelXe-Manager-0.1.8.zip` | the IntelXe Manager app: stages 3 and 4 (and later updates) with buttons instead of Terminal; it downloads the next file itself | macOS on the PC |
+  | `intel-gpu-macos-driver-0.1.8-tahoe.zip` | everything else, with `install.sh` and `efi.sh` | **macOS on the PC** (stage 3) |
+  | `intel-gpu-macos-driver-0.1.8-zink-gl.zip` | optional: OpenGL through zink for LWJGL games | macOS on the PC, after stage 4 |
+  | `intel-gpu-macos-driver-0.1.8-vulkan.zip` | optional, experimental (when the release has it): Vulkan for Wine games (DXVK, vkd3d-proton) | macOS on the PC, after stage 4 |
 
   Unpack the macOS files on macOS only. Windows and most Linux unzip tools drop the executable bits and the code
   signatures that the installer checks.
@@ -68,27 +69,28 @@ Do not put `IntelXe.kext` or `SSDT-ARCOFF.aml` into the EFI before stage 4.
 **Background.** The table hides the card from the generic display driver that shows the installer. Nothing takes its
 place until stage 3 has installed the driver's own display kext.
 
-**How far this was tested:** On the test machine, macOS was installed on the B580 alone. The B570, Pro B60
-(8086:e211) and Pro B50 (8086:e212) are supported but untested by us: please report how it goes. Each stage's end
+**How far this was tested:** On the test machine, macOS was installed on the B580 alone. The B570 works by a user's
+report (issue #1, on a Ryzen 5 5600 + B550), not tested by us. The Pro B60 (8086:e211) and Pro B50 (8086:e212) are
+supported but untested: please report how it goes. Each stage's end
 state is one the test machine ran in. The four stages were not repeated end to end on a fresh install. If you get
 stuck somewhere, tell us where, and the guide gets fixed.
 
 ## On Windows: IntelXe Manager for Windows
 
 Stages 2 and 4 change the EFI. You can make them from Windows, on the same PC or on another one. The recommended way
-there is **IntelXe Manager for Windows** (`IntelXeManager-0.1.7-win-x64.zip`). `IntelXe-EFI.ps1` in the `-efi.zip`
+there is **IntelXe Manager for Windows** (`IntelXeManager-0.1.8-win-x64.zip`). `IntelXe-EFI.ps1` in the `-efi.zip`
 makes the same changes from a script or the command line.
 
-1. Download `IntelXeManager-0.1.7-win-x64.zip` and `intel-gpu-macos-driver-0.1.7-efi.zip` from the release page.
+1. Download `IntelXeManager-0.1.8-win-x64.zip` and `intel-gpu-macos-driver-0.1.8-efi.zip` from the release page.
 2. Check the app's zip before you unpack it. In PowerShell, in the download folder:
 
    ```powershell
-   Get-FileHash .\IntelXeManager-0.1.7-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\IntelXeManager-0.1.8-win-x64.zip -Algorithm SHA256
    ```
 
-   Its SHA-256 must be the one listed for it in `intel-gpu-macos-driver-0.1.7.sha256` on the release page.
+   Its SHA-256 must be the one listed for it in `intel-gpu-macos-driver-0.1.8.sha256` on the release page.
 3. Unpack both zips into the same folder (right-click > Extract All).
-4. Start `IntelXeManager.exe` in `IntelXeManager-0.1.7-win-x64`. "Windows protected your PC"? Press *More info* >
+4. Start `IntelXeManager.exe` in `IntelXeManager-0.1.8-win-x64`. "Windows protected your PC"? Press *More info* >
    *Run anyway* (why: below).
 
 Then use its **EFI** page for stages 2 and 4 (stage 2 and stage 4 below, "On Windows").
@@ -260,12 +262,12 @@ OpenCore's DEBUG build is slow enough to hide this.
 
 The app walks you through stages 3 and 4. It shows each change and asks for your password before it makes it.
 
-1. Download `IntelXe-Manager-0.1.7.zip` in Terminal and unpack it into your Applications folder:
+1. Download `IntelXe-Manager-0.1.8.zip` in Terminal and unpack it into your Applications folder:
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/IntelXe-Manager-0.1.7.zip
-   mkdir -p ~/Applications && ditto -x -k IntelXe-Manager-0.1.7.zip ~/Applications
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/IntelXe-Manager-0.1.8.zip
+   mkdir -p ~/Applications && ditto -x -k IntelXe-Manager-0.1.8.zip ~/Applications
    open ~/Applications/"IntelXe Manager.app"
    ```
 
@@ -275,7 +277,7 @@ The app walks you through stages 3 and 4. It shows each change and asks for your
 2. On its first start, the app opens its **setup assistant**. It takes you through the next steps, one page at a time.
 3. Stage 2 not done yet? On **EFI (OpenCore)**, press *Change these settings* under "Settings (stage 2)". Reboot and
    open the app again. The assistant goes on where it stopped.
-4. **Driver:** press *Download v0.1.7*, then *Install this package*. **Do not reboot yet.**
+4. **Driver:** press *Download v0.1.8*, then *Install this package*. **Do not reboot yet.**
 5. **EFI (OpenCore):** press *Make these changes* under "IntelXe.kext and SSDT-ARCOFF (stage 4)".
 6. Reboot, then do the checks at the end of stage 4.
 
@@ -290,7 +292,7 @@ The app also repairs, undoes and uninstalls the driver, and installs the optiona
   Its first step can prepare Safari's setting in the same change (*Also prepare Safari on the GPU*).
 - Without the assistant, do the same steps by hand on the app's pages.
 - **Overview** shows what the driver needs (macOS, SIP, the AMFI boot-arg, the card) and what is installed.
-- *Download v0.1.7* fetches the package for your macOS. It checks that the release's checksum list is signed with the
+- *Download v0.1.8* fetches the package for your macOS. It checks that the release's checksum list is signed with the
   project's key and compares the package with it. The EFI page takes its files from this package too.
 - The install needs stage 2: it refuses to run without relaxed SIP and the AMFI boot-arg. If OpenCore did not record
   the EFI it booted from, choose the partition first, or *Use an EFI folder…*.
@@ -313,9 +315,9 @@ its SSD. *Undo* on a real EFI and a whole install from a fresh macOS were not re
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-tahoe.zip
-   ditto -x -k intel-gpu-macos-driver-0.1.7-tahoe.zip .
-   cd intel-gpu-macos-driver-0.1.7-tahoe
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-tahoe.zip
+   ditto -x -k intel-gpu-macos-driver-0.1.8-tahoe.zip .
+   cd intel-gpu-macos-driver-0.1.8-tahoe
    ```
 
    Downloaded with a browser instead? Unpack it with a double click, open Terminal in the folder and run
@@ -392,7 +394,7 @@ and `system_volume_state`: `pending` between `ssv-install.sh --apply` and the re
 ## 4. IntelXe.kext and SSDT-ARCOFF (the EFI)
 
 **After the driver is installed, before the next macOS boot.** Take the files from
-`intel-gpu-macos-driver-0.1.7-efi.zip`. The macOS package has the same files under `EFI/OC/`. Mount the EFI partition
+`intel-gpu-macos-driver-0.1.8-efi.zip`. The macOS package has the same files under `EFI/OC/`. Mount the EFI partition
 as in stage 2. On the PC itself: `sudo diskutil mount disk0s1`, with your partition.
 
 On the PC itself, `efi.sh` in the macOS package does steps 1 to 3 for you. The IntelXe Manager app's EFI page does
@@ -409,8 +411,11 @@ option; `--settings-plan` / `--settings-apply` do stage 2.
 **What `efi.sh` changes.** It finds the EFI OpenCore booted from and backs up the whole EFI folder. Then it copies the
 files and enables their `config.plist` entries. It reads your card's ACPI path (step 2) from the I/O Registry. When the
 path is not the shipped table's, it writes your path into a copy of `SSDT-ARCOFF.aml` and adds that; the plan says
-"adapted to this card's port". So there is no table to edit or compile. On a 12th-14th gen hybrid Intel CPU it adds
-`HybridPM.kext` as well ([below](#hybrid-intel-cpus-12th-14th-gen-hybridpmkext)).
+"adapted to this card's port". When the card's upstream port has no ACPI name, the copy declares that port too
+("adapted (3 levels)", step 2). In a virtual machine, where the GPU sits alone below the VM's root port, it adapts
+the table to that ("adapted (0 levels)" or "(1 level)", [virtual machines](#amd-cpus-and-virtual-machines)). So there is
+no table to edit or compile. On a 12th-14th gen hybrid Intel CPU or a Core Ultra 200S/200V it adds
+`HybridPM.kext` as well ([below](#hybrid-intel-cpus-12th-14th-gen-core-ultra-200s-and-200v-hybridpmkext)).
 
 **On Windows**, IntelXe Manager for Windows or `IntelXe-EFI.ps1` in the `-efi.zip` does steps 1 and 3 in the EFI you
 choose, with a backup and an undo. Do it after `sudo ./install.sh --apply` on macOS, before macOS starts again.
@@ -426,7 +431,7 @@ choose, with a backup and an undo. Do it after `sudo ./install.sh --apply` on ma
 
 **Background.** Windows cannot check the ACPI path the way `efi.sh` does on macOS, so both add `SSDT-ARCOFF.aml`
 only when you confirm your card's path. For a path other than the shipped table's they adapt a copy of the table, as
-`efi.sh` does. On a 12th-14th gen hybrid Intel CPU they add `HybridPM.kext` too.
+`efi.sh` does. On a 12th-14th gen hybrid Intel CPU or a Core Ultra 200S/200V they add `HybridPM.kext` too.
 
 1. Copy `IntelXe.kext` to `EFI/OC/Kexts/` and add it under `Kernel > Add`: `BundlePath IntelXe.kext`,
    `ExecutablePath Contents/MacOS/IntelXe`, `PlistPath Contents/Info.plist`, `Enabled true`. This is the GPU driver.
@@ -445,8 +450,15 @@ only when you confirm your card's path. For a path other than the shipped table'
      `Scope` line. Then compile it with `iasl SSDT-ARCOFF.dsl`.
    - Rather not compile? On macOS, let `efi.sh` or the app's EFI page adapt it (above). It does this for a path of any
      length.
-   - If no `ACPI(...)` part names the card's upstream port (the last `ACPI(...)` part is followed by three `PCI(...)`
-     parts instead of two), the table needs one more bridge level: open an issue with your Location paths line.
+   - **Only the root port has a name?** AMD boards (the B550, for example) and some others name only the root port: the
+     last `ACPI(...)` part is followed by three `PCI(...)` parts instead of two, as in
+     `ACPI(_SB_)#ACPI(PCI0)#ACPI(GPP8)#PCI(0000)#PCI(0100)#PCI(0000)`. The tools handle this: `efi.sh`, the app's EFI
+     page, IntelXe Manager for Windows and `IntelXe-EFI.ps1` declare the card's upstream port in the table too, one more
+     level (`Device (BRG0)`, its `_ADR` from the first `PCI(...)` part), and the plan says "adapted (3 levels)". On
+     Windows, paste the whole line, or give `\_SB.PCI0.GPP8#PCI(0000)`. By hand: put the root port's path in the two
+     places of `SSDT-ARCOFF.dsl`, and put `Device (BRG1)` inside `Device (BRG0) { Name (_ADR, Zero) ... }` (`PCI(0000)`
+     is `Zero`, `PCI(0102)` is `0x00010002`).
+   - If the root port has no `ACPI(...)` name either, open an issue with your Location paths line.
 3. Copy the `.aml` to `EFI/OC/ACPI/` and add it under `ACPI > Add` (`Path SSDT-ARCOFF.aml`, `Enabled true`).
 4. Reboot and check:
    - The desktop should now be accelerated: transparency and blur, smooth window dragging.
@@ -454,6 +466,9 @@ only when you confirm your card's path. For a path other than the shipped table'
    - In Terminal, `kmutil showloaded | grep -i intelxe` lists `IntelXe` and `IntelXeFB`, and `sysctl debug.nmxaccelfb`
      prints `1`.
    - IntelXe Manager's Overview should say the driver is working.
+   - System Information (PCI) shows the GPU's link as Gen1 x1 (2.5 GT/s). That is normal: it is the link inside the
+     card's own PCIe switch. The slot's link is on the card's upstream port. IntelXe Manager's diagnostics report gives
+     it in its summary (the Report page; turn on *Administrator mode* for the full report).
 
    The first login after an install is a few seconds less smooth: macOS compiles the desktop's shaders once and keeps
    them.
@@ -470,20 +485,22 @@ only when you confirm your card's path. For a path other than the shipped table'
   `acpica-tools` (or `iasl`) package, on macOS `brew install acpica` or the `iasl` inside
   [MaciASL](https://github.com/acidanthera/MaciASL/releases).
 
-## Hybrid Intel CPUs (12th-14th gen): HybridPM.kext
+## Hybrid Intel CPUs (12th-14th gen, Core Ultra 200S and 200V): HybridPM.kext
 
 On these CPUs, macOS's power management holds the cores back, and the GPU looks slow too. `HybridPM.kext` fixes that.
 HybridPM is separate from the GPU driver and optional. It is in the `-efi.zip` and in the macOS package under
 `EFI/OC/Kexts/`.
 
 **Which CPUs:** 12th, 13th and 14th generation Core i3/i5/i7/i9 with P- and E-cores (Alder Lake and Raptor Lake,
-desktop and laptop; e.g. i5-12600K, i5-13400F, i7-14700K, i7-13620H), and Core Ultra 200S desktop CPUs (Arrow Lake,
-e.g. Core Ultra 7 265K). Other Core Ultra CPUs, CPUs without E-cores and older CPUs it leaves alone (it only logs
-why). The model list is in `kernel/HybridPM/README.md` in the repository.
+desktop and laptop; e.g. i5-12600K, i5-13400F, i7-14700K, i7-13620H), Core Ultra 200S desktop CPUs (Arrow Lake,
+e.g. Core Ultra 7 265K, 245KF, 285) and Core Ultra 200V laptop CPUs (Lunar Lake, e.g. Core Ultra 5 228V, tested by a
+contributor). Other Core Ultra CPUs (Series 1, 200H/200U, Series 3), CPUs without E-cores and older CPUs it leaves
+alone (it only logs why). The model list is in `kernel/HybridPM/README.md` in the repository.
 
 **On the PC, stage 4 adds it for you:** `efi.sh --plan` / `sudo ./efi.sh --apply` and the app's EFI page copy
-`HybridPM.kext` with `IntelXe.kext` when the CPU's name is one of these. They go by the CPU's name and do not add it
-on a Core Ultra yet: on Arrow Lake, add it by hand.
+`HybridPM.kext` with `IntelXe.kext` for these CPUs. They go by the CPU's model where they can read the real one (on
+Windows; on macOS when OpenCore's `Cpuid1Data` does not replace it), otherwise by its name: i3/i5/i7/i9 12xxx-14xxx
+with E-cores, Core Ultra 2xx with K, KF, F, T or no letter (200S) and 2xxV (200V).
 
 **By hand:**
 
@@ -526,6 +543,54 @@ When `debug.hybridpm` does not exist, HybridPM or Lilu did not load. Check with
 restart, `sudo sysctl debug.hybridpm.hwp=0 debug.hybridpm.autonomous=0 debug.hybridpm.epp=-1 debug.hybridpm.eet_off=0`
 gives back macOS's own settings.
 
+## AMD CPUs and virtual machines
+
+**AMD CPUs.** The driver does not depend on the CPU's maker. A user runs it with a B570 on a Ryzen 5 5600 and a B550
+board ([issue #1](https://github.com/yusufklncc/intel-gpu-macos-driver/issues/1)): macOS 26.7.3, SMBIOS MacPro7,1, the
+EFI otherwise as for any AMD hackintosh (the AMD Vanilla kernel patches, Dortania's AMD settings). On such boards only
+the slot's root port has an ACPI name, which the tools handle (stage 4, step 2: "adapted (3 levels)"). IntelXe Manager
+for Windows does not build AMD EFIs yet: make the EFI with OpCore Simplify or Dortania's guide, then do stages 2 and 4
+with the tools as usual. HybridPM.kext is for hybrid Intel CPUs only.
+
+**Virtual machines: a card passed through to macOS.** Not tested by the project; please report if you try it. This is
+what the driver needs and how a VM can give it, for QEMU/KVM with OVMF (Proxmox VE, for example):
+
+- **The host's CPU does not matter.** macOS sees the CPU model the VM gives it (for example `Haswell-noTSX`), not the
+  host's. The kexts and the Metal driver need nothing beyond what any CPU macOS 26 runs on has. An AMD host is fine.
+- **The card's firmware must light its monitor.** IntelXeFB takes over the picture that the card's own UEFI firmware
+  (the GOP in its option ROM) set up at boot on the card's DisplayPort. It does not set a mode up from nothing: without
+  that picture there is no display on the card and no accelerated desktop. In the VM: OVMF (UEFI), the card passed
+  through as PCIe (Proxmox: `pcie=1`) with its ROM (`rombar=1`, the default, or `romfile=` with a dump of the card's
+  ROM), the monitor on the card's DisplayPort, and the VM's own virtual display off (Proxmox: `vga: none`), so that
+  OpenCore and macOS start on the card. Check this first: OpenCore's picker must appear on that monitor.
+- **BAR2: at most 1 GB.** macOS maps at most 1 GB of a card's memory BAR (stage 2, `ResizeAppleGpuBars`).
+  The VM gets the BAR size the host gave the card, and the VM's copy of the card offers only that one size, so
+  `ResizeAppleGpuBars` in the VM's OpenCore changes nothing. With Resizable BAR on in the host's firmware, BAR2 is the
+  whole VRAM (16 GB on a Pro B50). Make it 1 GB on the host before the VM starts. On Linux:
+  `echo 10 > /sys/bus/pci/devices/0000:BB:DD.F/resource2_resize` (10 is 1 GB), with no driver bound to the GPU at
+  that moment; bind it to `vfio-pci` again afterwards. A Proxmox hookscript can do this at `pre-start`. Turning
+  Resizable BAR off in the host's firmware gives 256 MB: that works, but the desktop alone fills most of it.
+- **SSDT-ARCOFF for the VM's layout.** On a PC the table names the card's own PCIe switch. In a VM the GPU sits alone
+  below the VM's root port, and the switch stays on the host. Run `efi.sh` or the IntelXe Manager app's EFI page inside
+  the VM: they see this and adapt the table.
+  - When the VM's ACPI names the GPU itself, the table adds only the GPU's `_DSM` there: "adapted (0 levels)". QEMU 8.0
+    and later name every device below a root port, for example `\_SB.PCI0.SE0.S00` for Proxmox's first passthrough
+    port (`00:1c.0`).
+  - When only the root port has a name, the table declares the GPU below it: "adapted (1 level)".
+  - **Turn QEMU's ACPI PCI hotplug off for that VM.** With it on (QEMU's default for q35 machines since 6.1), QEMU gives
+    each device below a root port a `_DSM` of its own, and a table cannot add a second one. `efi.sh` then says so and
+    adds no table. On Proxmox VE, add this line to `/etc/pve/qemu-server/<vmid>.conf`:
+    `args: -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`.
+  - By hand: in `SSDT-ARCOFF.dsl`, put the GPU's path in the `External` and `Scope` lines and take `Device (BRG1)` and
+    `Device (GFX0)` out, so that only `Method (_DSM, ...)` stays inside the `Scope`.
+- **SMBIOS.** MacPro7,1 works on the AMD PC of issue #1 and is the usual choice for a VM. iMacPro1,1 is common too.
+- **The rest is stages 2 to 4 inside the VM.** Stage 2's settings (`ResizeAppleGpuBars` does nothing there, but does
+  no harm), stage 3 with the app or `install.sh`, stage 4 with the app's EFI page or `efi.sh`. IntelXe Manager for
+  Windows in a Windows VM cannot do this for the macOS VM: what it reads is the Windows VM.
+- **Guesses, not checked:** whether the card's GOP runs under OVMF and lights the DisplayPort; whether the GPU starts
+  again cleanly after a restart inside the VM (if the screen stays dark, stop the VM fully and start it again).
+- **Report:** a diagnostics report from IntelXe Manager inside the VM (the Report page, with *Administrator mode* on).
+
 ## Optional: OpenGL through zink
 
 macOS's own OpenGL is slow on this driver. Minecraft Java (1.13 and later) and other LWJGL 3 Java games can use Mesa's
@@ -544,9 +609,9 @@ In Terminal:
 
    ```sh
    cd ~/Downloads
-   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.7/intel-gpu-macos-driver-0.1.7-zink-gl.zip
-   ditto -x -k intel-gpu-macos-driver-0.1.7-zink-gl.zip .
-   cd intel-gpu-macos-driver-0.1.7-zink-gl
+   curl -LO https://github.com/yusufklncc/intel-gpu-macos-driver/releases/download/v0.1.8/intel-gpu-macos-driver-0.1.8-zink-gl.zip
+   ditto -x -k intel-gpu-macos-driver-0.1.8-zink-gl.zip .
+   cd intel-gpu-macos-driver-0.1.8-zink-gl
    ```
 2. Install it:
 
@@ -596,8 +661,8 @@ a 64-bit Wine prefix.
 
    ```sh
    cd ~/Downloads
-   ditto -x -k intel-gpu-macos-driver-0.1.7-vulkan.zip .
-   cd intel-gpu-macos-driver-0.1.7-vulkan
+   ditto -x -k intel-gpu-macos-driver-0.1.8-vulkan.zip .
+   cd intel-gpu-macos-driver-0.1.8-vulkan
    sudo ./install.sh                   # /Library/IntelXe/Vulkan; backs up what it replaces
    ```
 2. Test it:
@@ -685,6 +750,13 @@ scales each frame down to the panel. The override goes where other HiDPI tools p
 (`/Library/Displays/Contents/Resources/Overrides`).
 
 **How far this was tested:** on a 2560x1440 monitor only; sizes for other monitors are untested.
+
+**Known: the first seconds after a restart.** While the modes are on, macOS starts the desktop in the 1280x720 size and
+switches to your chosen size only once you are logged in. For about 10 seconds a half-size copy of the wallpaper can sit
+in the top-left quarter of the screen, over other windows, until the Dock catches up. This is macOS: with automatic
+login it applies the saved display setting only after login, and its default for a monitor with HiDPI sizes is the 2x
+one. Nothing in the override changes that (tested on 26.7.1). If it bothers you and you don't use a HiDPI size, turn
+the modes off.
 
 ## If it does not come up
 
@@ -790,7 +862,7 @@ The stage 2 settings stay in `config.plist` until you change them back.
 
 A new release installs over the old one. Every earlier build takes the same four steps, on the PC, in macOS:
 
-1. Install the package: the app's Driver page (*Download v0.1.7*, then *Install this package*), or
+1. Install the package: the app's Driver page (*Download v0.1.8*, then *Install this package*), or
    `sudo ./install.sh --apply`.
 2. **Replace `IntelXe.kext` in the EFI before you restart:** the app's EFI page, or `sudo ./efi.sh --apply`.
 3. Installed the system-volume copy for Safari (3.3)? Install this package's too: the Driver page's *Safari and
@@ -807,6 +879,32 @@ Then read the entry for your release below: it says what changed and if it needs
 - On Windows, IntelXe Manager for Windows (EFI page, *IntelXe.kext and SSDT-ARCOFF (stage 4)*) or `IntelXe-EFI.ps1`
   replace it. You can also copy it by hand.
 - Its `config.plist` entry stays as it is. The same step replaces `HybridPM.kext` where it is used.
+
+**From 0.1.7:** take the four steps. 0.1.8 changes `IntelXe.kext` (step 2), `IntelXeFB.kext`, `NMXAccel.kext` and
+the Metal driver (step 1), and the Metal driver's system-volume copy (step 3, for Safari); nothing more is needed.
+
+What 0.1.8 changes:
+
+- **Far fewer GPU faults in a compute program while another app frees GPU memory** (`MEMORY_CAT_ERROR`; 0.1.7's
+  known issue: Geekbench 7 OpenCL with Safari open): `IntelXe.kext`. Much rarer, not gone: on 17 Nov about 4 faults in
+  45 runs with Safari open, against 5 of 6 runs on 0.1.7; candidate causes for the rest are under test.
+- **Heavy blur keeps up with the refresh rate:** while frames keep missing their refresh, the display boost raises the
+  GPU clock in steps until they stop (a web page full of backdrop blur: 90 -> 173-177 fps at 180 Hz). Video and an
+  idle desktop draw the same power as before: `IntelXe.kext`.
+- **A monitor that was off or in standby at boot gets all its modes** when it comes on: `IntelXeFB.kext` reads its
+  EDID again and rebuilds the mode list and VRR. Before, it could stay at 165 Hz or on a fixed list of 25 modes.
+- **Variable refresh:** while it runs, the refresh window stays the mode's own, as on Linux; before, *Variable* could
+  stutter (4-49 fps in the app's smoothness test): `IntelXeFB.kext`. Not yet confirmed on the B580;
+  `sudo sysctl debug.intelxefb_vrr_window=2` goes back to the old behaviour until the next restart.
+- **The Memoji picker, the lock screen and Spotlight no longer crash** in the Metal driver (nullmoth 3.0/3.1 and a
+  shader-cache path fix): the Metal driver, both copies.
+- IntelXe Manager (macOS and Windows), `efi.sh` and `IntelXe-EFI.ps1` make the three-level `SSDT-ARCOFF` on B550 and
+  other boards whose card port has no ACPI name; the diagnostics report no longer marks nearly every step "timed out".
+  The Xe probe stick image is still `xe-probe-stick-0.1.0.img.zip`.
+
+Something misbehaves since 0.1.8? `sudo sysctl debug.intelxe.disp_boost_misses=0` goes back to 0.1.7's display boost
+(only when a window starts after idle) until the next restart. If it fixes something, please send a report that names
+it ([Reporting a problem](#reporting-a-problem)).
 
 **From 0.1.6:** take the four steps. 0.1.7 changes `IntelXe.kext` (step 2), and the Metal driver and Mesa's Vulkan
 driver in both copies (step 3, for Safari). Then, **after the restart, clear the icon caches once**: app icons that
@@ -892,9 +990,9 @@ the system-volume copy, install this package's too, so that Safari gets the new 
 `IntelXe.kext` (in the EFI), `IntelXeFB.kext`, `NMXAccel.kext` and the Metal driver are new (lock V2, the translator
 fix, the B570's ID, the GPU clock and temperature readings, direct submission). 0.1.4 kept Mesa and the video codecs of
 0.1.3, which 0.1.5 replaces. The GuC low-latency hint that keeps the GPU clock up for apps is off by default from
-0.1.4. With it, a GPU fault followed a long idle in testing. The app's *Power and app* page (*Fast GPU response for
-apps*) or `sudo touch /Library/GPUBundles/NVMTLDriver.low-latency` turns it on. Direct submission was off as well in
-0.1.4; from 0.1.5 it is on by default, and the boot-arg `-intelxe_nodirect` turns it off.
+0.1.4; measured again on 17 November 2026, it no longer gains anything. The app's *Power and app* page (*Fast GPU
+response for apps*) or `sudo touch /Library/GPUBundles/NVMTLDriver.low-latency` turns it on. Direct submission was off
+as well in 0.1.4; from 0.1.5 it is on by default, and the boot-arg `-intelxe_nodirect` turns it off.
 
 **From 0.1.2:** take the same steps as from 0.1.5. On top of 0.1.3's changes, `NMXAGDC.kext`, the video decoder and
 Mesa's Vulkan driver are new too: refresh rates above the firmware's, Adaptive-Sync modes on by default, the optional
@@ -956,7 +1054,7 @@ the firmware framebuffer (0.1.5) has not yet run on the B580. We have no Pro B60
 |---|---|
 | `EFI/OC/Kexts/IntelXe.kext` | the EFI, `Kernel > Add` (stage 4); the same file as in the `-efi.zip` |
 | `EFI/OC/ACPI/SSDT-ARCOFF.aml`, `.dsl` | the EFI, `ACPI > Add`, after checking the path (stage 4) |
-| `EFI/OC/Kexts/HybridPM.kext` | optional: the EFI, `Kernel > Add` below Lilu, for 12th-14th gen hybrid Intel CPUs |
+| `EFI/OC/Kexts/HybridPM.kext` | optional: the EFI, `Kernel > Add` below Lilu, for 12th-14th gen hybrid Intel CPUs and Core Ultra 200S/200V |
 | `Library/Extensions/IntelXeFB.kext`, `NMXAccel.kext`, `NMXAGDC.kext` | `/Library/Extensions` (display, accelerator), via `install.sh` |
 | `Library/GPUBundles/NVMTLDriverLib.bundle`, `nvmtl/`, `nvmtl-allow.txt` | `/Library/GPUBundles` (Metal driver, Mesa, codecs), via `install.sh` |
 | (made by `install.sh`) | `/Library/LaunchDaemons/io.github.yusufklncc.intelxe.guard.plist`: clears the boot guard once a boot has run for a minute |

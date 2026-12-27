@@ -123,7 +123,8 @@
 **A Metal driver that runs Intel Arc graphics cards on macOS.** It brings the GPU up the way Linux's `xe` driver does,
 runs Mesa's Vulkan driver (ANV) on top of it, and implements Metal on Vulkan, so WindowServer, Metal apps and games,
 and VideoToolbox video run on the Intel card. Today it runs on the **Arc B580** on **macOS 26 Tahoe** (x86_64,
-OpenCore); the **Arc B570**, the same chip, is supported but untested by us.
+OpenCore); the **Arc B570**, the same chip, is not tested by us but works by a user's report (issue #1, on an AMD
+Ryzen 5 5600 with a B550 board).
 
 <p align="center">
   <img src="docs/images/about-this-mac.png" width="27%" alt="About This Mac showing the Intel Arc B580 with 12 GB">
@@ -132,13 +133,13 @@ OpenCore); the **Arc B570**, the same chip, is supported but untested by us.
 
 | | On the Arc B580 (macOS 26.7.1) |
 |---|---|
-| Desktop | composited on the GPU, 165 fps window dragging on a 180 Hz monitor, VRR, optional HiDPI modes |
-| Geekbench 7 | Metal **95.7k** · OpenCL **85.5k** (0.1.4; 86% / 79% of the same card's Vulkan / OpenCL scores on Windows) |
+| Desktop | composited on the GPU, 165 fps window dragging on a 180 Hz monitor, VRR (stuttered up to 0.1.7; 0.1.8's fix not yet confirmed: known issues), optional HiDPI modes |
+| Geekbench 7 | Metal **96.8k–99.5k** · OpenCL **87.1k–91.6k** (0.1.7, 16 Nov; 87–90% / 80–84% of the same card's Vulkan / OpenCL scores on Windows) |
 | Video | H.264 / HEVC / AV1 / VP9 decode bit-exact and faster than Windows up to 4K; H.264 / HEVC / AV1 encode |
-| Vulkan CTS | 3.15 M cases, no hangs: 1.77 M pass, 84 fail |
+| Vulkan CTS | 3.15 M cases, no GPU hangs: 1.77 M pass, 84 fail; the 50 timeouts are a CPU-side shader compile limit |
 
 > [!WARNING]
-> **Experimental.** Two cards are supported (B580, B570), and only the B580 is tested, on one machine. Installing needs relaxed system security
+> **Experimental.** Only the B580 is tested, on one machine; a user reports the B570 working on an AMD Ryzen board. Installing needs relaxed system security
 > (SIP and AMFI settings, unsigned kexts), and a bad build can stop the Mac at boot. Keep a USB stick with a working
 > OpenCore EFI before you try it. Releases are not signed by Apple and come without support; from 0.1.4 each release's
 > list of checksums is signed with the project's own key, which IntelXe Manager checks before it installs a download.
@@ -147,13 +148,13 @@ OpenCore); the **Arc B570**, the same chip, is supported but untested by us.
 
 | | Supported | Notes |
 |---|---|---|
-| GPU | Intel Arc **B580** (8086:E20B); Arc **B570** (8086:E20C) from 0.1.4; Arc **Pro B60** (8086:E211) and **Pro B50** (8086:E212) from the next release | the B570, Pro B60 and Pro B50 are untested: reports welcome; the Arc **Pro B70** (8086:E223, BMG-G31) starts only with the tester boot-arg `-intelxe_allow_g31`; other Intel GPUs: see [Project status](#project-status); nothing is claimed before it runs |
+| GPU | Intel Arc **B580** (8086:E20B); Arc **B570** (8086:E20C) from 0.1.4; Arc **Pro B60** (8086:E211) and **Pro B50** (8086:E212) from 0.1.5 | the B570 works by a user's report (issue #1), not tested by us; the Pro B60 and Pro B50 are untested: reports welcome; the Arc **Pro B70** (8086:E223, BMG-G31) starts only with the tester boot-arg `-intelxe_allow_g31`; other Intel GPUs: see [Project status](#project-status); nothing is claimed before it runs |
 | macOS | **26 Tahoe** (tested on 26.7.1; a tester runs 0.1.4 on 26.7.3, issue #3); 15 Sequoia (built from the same sources, not re-tested since the move to Tahoe) | x86_64 only |
-| Machine | a PC with OpenCore (tested: Z790, i7-14700K) | Above 4G decoding and Resizable BAR on |
+| Machine | a PC with OpenCore (tested: Z790, i7-14700K; a user runs it on a Ryzen 5 5600 + B550, issue #1) | Above 4G decoding and Resizable BAR on; AMD needs OpenCore's AMD kernel patches, and the Windows EFI builder makes Intel EFIs only so far |
 | Monitor | one DisplayPort monitor on the card | a second monitor is not supported yet |
 | Apple Silicon | no | Apple Silicon Macs cannot take a PCIe GPU |
 
-**Testers wanted.** Only the B580 has run this driver. The B570, Pro B60 and Pro B50 are the same BMG-G21 chip and use
+**Testers wanted.** We run the driver on the B580 only; a user runs it on a B570 (issue #1). The B570, Pro B60 and Pro B50 are the same BMG-G21 chip and use
 the same code; the driver reads their VRAM and BAR sizes from the card. If you have one, run the install as usual and
 open an issue with the report from `tools/report/`, even when everything works. The Pro B70 (BMG-G31) is a different
 chip: its kernel bring-up can be tried with the boot-arg `-intelxe_allow_g31` (no Metal yet). What a tester checks, step
@@ -175,7 +176,8 @@ You prepare everything from Windows, Linux or macOS; no Mac is needed. The full 
    what it replaces and can undo the install.
 4. In the EFI: `IntelXe.kext` and an ACPI table with your card's path, then reboot with the monitor on the card. The
    app's EFI page or `efi.sh` does it from macOS on the PC (it adapts the table to your card's ACPI path, and on a
-   12th-14th gen hybrid Intel CPU adds `HybridPM.kext` below Lilu). From Windows, **IntelXe Manager for Windows**
+   12th-14th gen hybrid Intel CPU or a Core Ultra 200S/200V adds `HybridPM.kext` below Lilu). From Windows,
+   **IntelXe Manager for Windows**
    (`IntelXeManager-VERSION-win-x64.zip`, new in 0.1.5; [`windows/`](windows/README.md)) does it in the EFI you choose,
    showing each plan before it changes anything; `IntelXe-EFI.ps1` (in `-efi.zip`) is the scripted way. All of them
    make the same changes from one set of rules (`efi-rules.json`), back up the EFI first and change only what the
@@ -219,7 +221,7 @@ To build everything yourself, see [Building from source](#building-from-source).
 - **Video:** VideoToolbox decoders for H.264, HEVC, AV1 and VP9, and encoders for H.264, HEVC and AV1, all on the GPU,
   for QuickTime, OBS, HandBrake and ffmpeg's `videotoolbox` encoders.
 - **GPU recovery:** a hung job resets only its engine; the desktop keeps running.
-- **Hybrid Intel CPUs (12th-14th gen; Arrow Lake desktop, measured by a contributor):** the optional `HybridPM.kext` (a Lilu plugin, [`kernel/HybridPM/`](kernel/HybridPM/README.md))
+- **Hybrid Intel CPUs (12th-14th gen; Core Ultra 200S desktop, measured by a contributor; Core Ultra 200V, tested by a contributor):** the optional `HybridPM.kext` (a Lilu plugin, [`kernel/HybridPM/`](kernel/HybridPM/README.md))
   lets macOS run their P-cores at full clock; the driver's CPU work per command buffer, and so the GPU, gets faster.
 - **IntelXe Manager:** a setup assistant, install and undo, the EFI changes, Safari on the GPU, Zink (with the list of
   applications for the every-OpenGL-application switch), HiDPI, GPU tests, a Monitor page (clock, temperature, power,
@@ -248,13 +250,19 @@ B580.*
   compiled shaders before: Mesa turned its disk cache off in WindowServer); the first login after an install compiles
   them once.
 - After a restart, the login screen shows a light grey band behind "Your password is required to log in".
-- The GuC low-latency hint (it keeps the GPU clock up while an app's work runs) is off by default since 0.1.4: with it,
-  the first heavy run after a long idle ended in a GPU fault (`MEMORY_CAT_ERROR`, cause still open) in 3 of 6 tests.
-  Off costs some speed: with it on, an earlier test build scored Metal 97.7k and OpenCL 90.1k–92.5k, and Geekbench's
-  Background Blur and Super Resolution depend on the GPU clock. Opt in on the app's *Power and app* page (*Fast GPU
-  response for apps*) or with `/Library/GPUBundles/NVMTLDriver.low-latency`.
-- Direct submission (faster job start, the 97.2k / 92.9k below) is opt-in until it has run longer unattended:
-  `sudo sysctl debug.intelxe.direct=1`, until the next restart.
+- Geekbench's Background Blur and Super Resolution are further behind Windows than the other GPU tests. They are bound
+  by latency, not by the GPU (it is busy about 11-12% of the time during Background Blur, most of it Geekbench's own
+  waits); no quick driver fix is known yet. The GuC low-latency hint, off by default since 0.1.4, no longer gains
+  anything (17 Nov: OpenCL 85.6k / 86.9k off, 86.3k / 86.5k on); it stays opt-in (the app's *Power and app* page,
+  *Fast GPU response for apps*, or `/Library/GPUBundles/NVMTLDriver.low-latency`).
+- With *Variable* chosen as the refresh rate, animations stuttered (17 Nov, IntelXe Manager's smoothness test: 4-49
+  fps with Variable, 179.9 with a fixed 180 Hz; also in 0.1.7). 0.1.8 keeps the Variable refresh window steady while it
+  runs; not yet confirmed on the B580 (`sudo sysctl debug.intelxefb_vrr_window=2` restores the old behaviour). If it
+  still stutters, use a fixed refresh rate.
+- A GPU fault (`MEMORY_CAT_ERROR`) during Geekbench 7 OpenCL with Safari open: much rarer with 0.1.8's kernel driver,
+  not gone (17 Nov: about 4 faults in 45 runs, against 5 of 6 runs on 0.1.7); candidate causes are under test.
+- With the optional HiDPI modes on, the first ~10 seconds after a restart show a half-size wallpaper in the top-left
+  quarter: macOS starts in its 1280x720 2x default and applies the chosen size only after login.
 - Command-line tools whose first Metal use is a VideoToolbox encode (ffmpeg) do not see our encoders in their first
   session; apps that bring Metal up first (OBS, QuickTime, HandBrake) do.
 
@@ -265,7 +273,7 @@ The same card in the same machine, Intel's Windows driver against this driver
 
 | | Windows | macOS (this driver) |
 |---|---|---|
-| Geekbench 7 GPU | Vulkan 111 056 · OpenCL 108 544 | Metal 95.7k · OpenCL 85.5k (97.2k / 92.9k with the opt-in direct submission) |
+| Geekbench 7 GPU | Vulkan 111 056 · OpenCL 108 544 | Metal 96.8k–99.5k · OpenCL 87.1k–91.6k (0.1.7) |
 | Video decode up to 4K | reference | bit-exact and faster |
 | Encode quality against Intel QSV (BD-rate) | reference | better for HEVC and AV1; H.264 within 1.5% |
 | Minecraft Java 1.21.1, Sodium + Iris + BSL (HIGH), windowed, same spot | 214–218 fps (Intel's OpenGL) | 197–205 fps (Zink) |
@@ -367,8 +375,10 @@ and the Metal driver).
 **Is this an official Intel or Apple driver?** No. It is an independent project, not affiliated with Intel, Apple or
 NullMoth Systems.
 
-**Will my Arc A-series card, another B-series card or integrated graphics work?** Not yet, except the Arc B570
-(supported from 0.1.4, not tested by us). Only the B580 and the B570 are supported; the
+**Will my Arc A-series card, another B-series card or integrated graphics work?** Not yet, except the B580's
+chip in other cards: the Arc B570 (from 0.1.4; not tested by us, works by a user's report) and the Arc Pro B60 and Pro
+B50 (from 0.1.5, untested). Only
+these BMG-G21 cards are supported; the
 [status table](#project-status) shows how much of the code the others share with them. The kext already describes the
 other families the way Linux `xe_pci.c` does and refuses them at start with one log line;
 [DESIGN-platforms.md](docs/design/DESIGN-platforms.md) lists what each one still needs.

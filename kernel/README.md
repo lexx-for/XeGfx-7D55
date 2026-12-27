@@ -53,7 +53,10 @@ follows Linux `drivers/gpu/drm/xe` closely.
   NMXAccel presents after 250 ms of a quiet display (`debug.nmxaccel_idle_boost_ms`) asks for a lease on the GT's minimum
   clock (`debug.intelxe.disp_boost_idle_ms`, 400 ms), so a window started after idle does not wait for SLPC's ramp. The
   miss trigger (a lease while frames are still running at the vblank they were due at, as i915 boosts after a missed
-  vblank) is off by default (`debug.intelxe.disp_boost_misses` 0; it cost 8-10 W in 4K60 video); counters in
+  vblank) is on with adaptive rules (`debug.intelxe.disp_boost_misses` 1, `disp_boost_adapt` 1, since 16 Nov): it
+  starts at a mid floor and steps up only while misses go on, keeps the lease while it works, steps down after a quiet
+  second, and backs off (2 s, doubling to 30 s) where boosting does not reduce the misses, as in video
+  (`disp_boost_adapt` 0: the plain lease of 14 Nov; `disp_boost_misses` 0: no miss trigger); counters in
   `debug.intelxe.disp_boost_stats` ([design](../docs/design/DESIGN-display-boost.md)).
 - **PCIe ASPM (experimental, untested, off unless written):** `xe_aspm.cpp`, the checks in `xe_aspm.h`.
   - `sysctl debug.intelxe.aspm` (anyone): every link between the GPU function and its root port (on the B580: the
@@ -140,9 +143,93 @@ Scripts (`scripts/`):
 - `intelxefb-load.sh` + `io.github.yusufklncc.intelxefb.plist`: the LaunchDaemon loader for builds before boot1; a no-op with boot1.
 - `install-boot1.sh` / `rollback-boot1.sh`: switch the installed kexts to boot1 and back. Paths inside them are those of the development machine.
 
-Licence: `IntelXeFB.cpp` is derived from nullmoth's NMIntelFB/NVRMFB and is therefore PolyForm Noncommercial 1.0.0. `IntelXeLink.*`, `IntelXeEdid.*`, `IntelXeDisplayPlan.h` and `tests/` are MIT. See `IntelXeFB/LICENSE`.
+Licence: `IntelXeFB.cpp` is derived from nullmoth's NMIntelFB/NVRMFB and is therefore PolyForm Noncommercial 1.0.0. `IntelXeLink.*`, `IntelXeEdid.*`, `IntelXeDisplayPlan.h`, `IntelXeFBPacing.h` and `tests/` are MIT. See `IntelXeFB/LICENSE`.
 
 Host test of the second-pipe arithmetic: `cd kernel/IntelXeFB/tests && c++ -std=c++17 -Wall -Wextra -I.. -o plan_test plan_test.cpp ../IntelXeEdid.cpp && ./plan_test`.
+
+Display pacing (`sysctl debug.intelxefb_pacing`, any user): what paces the VBL thread (vblank interrupt, polling timer,
+VRR timer), the period, and since the last wake (or start) the vblank interrupts per pipe, the VBL thread's runs (from the
+interrupt or the timer), the calls per VBL client (IOFramebuffer, NMXAccel's display pipe) with their on/off state, when
+the clients and the flip completions came after the start of vblank, the falls back to polling and the VBL multiplier
+IOGraphics was given. NMXAccel's side of a frame is `sysctl debug.nmxaccel_present_us`. Host test of the text:
+`cd kernel/IntelXeFB/tests && c++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -I.. -o pacing_test pacing_test.cpp && ./pacing_test`.
+
+Present cost (presentcost, in this tree, untested on hardware, every switch off by default): `debug.intelxefb_flip_first=1`
+completes the flip in flight before the VBL clients are called instead of after them (the "flip seen" latency of
+`debug.intelxefb_pacing` shows the difference). In IntelXe.kext, `debug.intelxe.l2flush_us` times the L2 write-back
+NMXAccel asks for before every flip (forcewake get, `XE2_GLOBAL_INVAL`, put; any write resets it) and
+`debug.intelxe.l2flush_fw=1` takes the GT forcewake domain alone for it, as Linux's `xe_device_l2_flush` does
+(`xe_device.c:1224`), instead of GT and render (`xe_l2flush.h`; host test `tests/l2flush_test.cpp`).
+
+Completion latency (dispatchlat, in this tree, untested on hardware, every switch off by default): the interrupt keeps
+0.1.7's plain `IOInterruptEventSource` unless the boot-arg `-intelxe_irqfilter` or NVRAM `intelxe-irqfilter=1` asks for
+the filter source (read when the interrupt is first set up; `-intelxe_noirqfilter` wins over both). Only with the filter
+source does `debug.intelxe.irq_wake=1` wake the waiters from the filter routine, before the work loop runs; without it
+the value is kept, does nothing, and one log line says so. `debug.intelxe.sync_spin_us=N` (at most 1000) lets a syncobj
+wait that would sleep poll its queue seqnos for up to N us. `debug.intelxe.waitlat_stats` (also in `debug.intelxe.dump`)
+names the interrupt source and counts the filter's runs, its wakeups and the polls (`xe_waitlat.h`; host test
+`tests/waitlat_test.cpp`).
+
+GGTT write ordering (ggttwa, in this tree, untested on hardware, ON by default as in Linux): Wa_22019338487 on graphics
+20.01 (BMG-G21), `xe_ggtt.c:184-215`: after every 1100 CPU writes of GGTT entries, a dummy write of 0 to the primary GT's
+read-only `GMD_ID` (0xd8c), so the gunit completes the entry writes before it takes more. One counter for the GGTT, under
+one spinlock: IntelXe's own entries (`ggttMap`, `ggttMapVram`, `ggttClear`) and IntelXeFB's (slots, cursor, home surface,
+pipe B, the resume rewrite), which go through IntelXe.kext's `intelxeGgttPteWriter`. The rule comes from `GMD_ID`, so a
+G31 that reads 20.02 does not get it, as in Linux. `debug.intelxe.ggtt_wa=0` (or the boot-arg `-intelxe_noggttwa`) turns
+it off for A/B tests; `debug.intelxe.stats` counts the entry writes and the dummy writes (`xe_ggttwa.h`; host test
+`tests/ggttwa_test.cpp`). Linux's 2133 MHz MERT cap of the same workaround lasts only from each GuC PC start to
+`xe_gt_sanitize_freq` and is not applied (`xe_core.cpp`, SLPC knobs).
+
+Plane scaler order (issue #10 work, in this tree, untested on hardware): a mode change that turns the plane scaler off
+detaches it before the plane is armed, as through 0.1.7. `debug.intelxefb_scaler_late_detach=1` (or the boot-arg
+`intelxefb_scaler_late_detach=1`) detaches it after the arm, as Linux does (`commit_pipe_post_planes`); that order is
+also taken whenever `intelxefb_gpuscale=1` (`IntelXeFBScale.h`; host test `IntelXeFB/tests/scale_test.cpp`).
+
+Workaround audit (waaudit, in this tree, untested on hardware; `docs/design/DESIGN-wa-audit.md`): every Linux xe
+workaround and tuning for BMG checked against IntelXe/IntelXeFB. Added: Wa_14019789679 (SVG state in the golden render
+context), the WMTP-fuse CS_CHICKEN1 LRI, Wa_16023588340's suspend half (`debug.intelxe.wa_skip` bits 0-2 leave them out,
+boot-arg `intelxe_wa_skip=N`; default 0 = all on), Wa_22021048059 on the second pipe's power well
+(`debug.intelxefb_wa_skip` bit 0). `debug.intelxe.default_lrc=1` (boot-arg `-intelxe_default_lrc`) starts render contexts
+from the golden image as Linux does (off by default until tested). Host test `tests/waaudit_test.cpp`.
+
+EDID re-detection on a DP hotplug (edidhpd, in this tree, untested on hardware): a long HPD pulse on the panel's port runs
+Linux's full detection (`intel_dp_detect`: the sink's DPCD, the link state with a retrain if needed, the EDID again),
+then `intel_ddi_hotplug`'s retries (5 x 1 s on a Type-C port). Two complete, identical EDID reads that differ from the one
+in use rebuild the mode list, the EDID handed to IODisplay and `IOFBTimingRange` inside IOGraphics' gates (the running
+timing stays valid) and raise the connect interrupt, so WindowServer reads the modes again (a monitor that was in standby
+at boot gets its 180 Hz mode back when it wakes). A sink found outside D0 (DPCD 0x600) is put in D0 before the retrain,
+as Linux's modeset does. A monitor that was off when the driver started (no AUX answered, the fixed mode table) is
+found at its long pulse: the port's own AUX channel is asked again, and the first EDID replaces the fixed table (the link
+the firmware trained is retrained only if its status says so). `sudo sysctl -n debug.intelxefb_edidinfo` shows the state; test knobs (root only):
+`debug.intelxefb_edid_reprobe=1` (re-read now) and `debug.intelxefb_edid_test_drop_displayid=1` (re-reads lose the
+DisplayID block, as the G5's standby EDID). Host test: `cd kernel/IntelXeFB/tests && c++ -std=c++17 -Wall -Wextra -I..
+-o edidhpd_test edidhpd_test.cpp ../IntelXeEdid.cpp && ./edidhpd_test`.
+
+Variable refresh (vrrfix, untested on hardware): in a *Variable* mode the Adaptive-Sync window stays the mode's
+[vmin, vmax] while VRR runs, as Linux keeps it (flipline = vmin; flipline/vmin/vmax change only with VRR off), and every
+flip pushes, so a ready frame reaches the panel within the panel's shortest frame. Until 0.1.8 CoreDisplay's
+per-transaction window went into TRANS_VRR_FLIPLINE/VMAX on the running timing generator and, without one, the cadence
+pacer rewrote FLIPLINE at every frame: a ready frame could wait for up to vmax (Variable: 4-49 fps in the smoothness
+test, a fixed 180 Hz: 180). `debug.intelxefb_vrr_window` (root): 0 = the mode's window (default), 1 = CoreDisplay's
+longest frame into VMAX only, 2 = the old behaviour. A fixed mode with VRR forced on (`debug.intelxefb_vrr=1`) keeps the
+pacer. `sudo sysctl -n debug.intelxefb_vrrinfo` ends with the policy and the last window CoreDisplay asked for;
+`scripts/vrrlog.py` decodes `sysctl -b debug.intelxefb_vrrlog` (frame lengths, flip latencies, the windows asked for).
+`IntelXeFBVrrWindow.h` is MIT. Host test: `cd kernel/IntelXeFB/tests && c++ -std=c++17 -Wall -Wextra -Wconversion
+-Wsign-conversion -I.. -o vrrwindow_test vrrwindow_test.cpp && ./vrrwindow_test`.
+
+VRR VBL clock (vrrpace, in this tree, untested on hardware, every switch off by default): under VRR the VBL clients
+(IOFramebuffer, NMXAccel's display pipe) stamp the time of each call as the vblank, so the phase of the calls is the
+phase WindowServer believes in. `debug.intelxefb_vrr_vbl=3` re-anchors the steady tick at each frame start (a frame start
+gets its own call, an idle panel keeps the tick from its last frame); 1 (default) is the free-running tick as before.
+`debug.intelxefb_vrr_stamp_late=1` sends a frame's VRR time stamp after the completion of the flip that latched at it.
+`debug.intelxefb_vrr_stamp`: 0 = no VRR time stamps, 1 = one per frame start (default), 2 = one per flip, after its
+completion. WindowServer (SkyLight) hands each stamp to the same handler as transaction completions, with present time 0
+and a present id CoreDisplay leaves unset; only fields 0-2 of a stamp reach CoreDisplay (`IntelXeFBVrrVbl.h`).
+`debug.intelxefb_pacing` adds, under VRR, the calls at frame starts and at ticks, their intervals, the age of the last
+frame start at each call, per-second VBL calls / panel frames / flips (last and busiest second), the display pipe's
+next-vblank period and the stamps; `debug.intelxefb_vrr_stats_reset=1` starts those over. `IntelXeFBVrrVbl.h` is MIT.
+Host test: `cd kernel/IntelXeFB/tests && c++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -I.. -o
+vrrvbl_test vrrvbl_test.cpp && ./vrrvbl_test`.
 
 ## HybridPM/ — CPU clocks for hybrid Intel CPUs (`io.github.yusufklncc.HybridPM`, HybridPM.kext)
 
@@ -177,6 +264,7 @@ c++ -std=c++17 -Wall -Wextra -I.. -o aspm_test aspm_test.cpp && ./aspm_test
 c++ -std=c++17 -Wall -Wextra -I.. -o pcode_test pcode_test.cpp ../xe_platform.cpp && ./pcode_test
 c++ -std=c++17 -Wall -Wextra -I.. -o sensors_test sensors_test.cpp && ./sensors_test
 c++ -std=c++17 -Wall -Wextra -I.. -o dispboost_test dispboost_test.cpp && ./dispboost_test
+c++ -std=c++17 -Wall -Wextra -Werror -I.. -o l2flush_test l2flush_test.cpp && ./l2flush_test
 ```
 
 `platform_test` checks the descriptor table against the constants the code used, XeProbe's former family table and
@@ -190,5 +278,6 @@ byte for byte the text before it existed (against a copy of the old code, every 
 GuC engine activity arithmetic (`xe_engact.h`) against a transcription of Linux `xe_guc_engine_activity.c`; `slpcboost_test`
 checks the `slpc_boost` lease and the live `slpc_min`/`slpc_max` rules; `dispboost_test` checks the display boost lease
 (`debug.intelxe.disp_boost`, [DESIGN-display-boost.md](../docs/design/DESIGN-display-boost.md): the miss streak, the floor,
-renewal and expiry, the rate limit, the gates, sleep and switch-off); `aspm_test` checks the ASPM path logic (latency decoding against Linux aspm.c, which links may take L1, the call
+renewal and expiry, the rate limit, the gates, sleep and switch-off; the adaptive miss trigger's rules one by one and
+in simulated blur, video and idle workloads); `aspm_test` checks the ASPM path logic (latency decoding against Linux aspm.c, which links may take L1, the call
 order for enabling and disabling, the report text). The GPU test for user fences is `user/tests/kernel/ufence.c`.

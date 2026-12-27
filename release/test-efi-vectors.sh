@@ -89,13 +89,26 @@ ops_json() {
 }
 
 # ioreg_for VENDOR DEVICE PORT: an IOService listing with the PCI device VENDOR:DEVICE LEVELS levels below the bridge
-# whose ACPI path is PORT ("none": a bridge without one), as ioreg -p IOService -w0 -l shows it
+# whose ACPI path is PORT, as ioreg -p IOService -w0 -l shows it. ROOT#PCI(DDFF): that bridge has no ACPI name and sits
+# at device DD, function FF below the root port ROOT, which has one; "none": neither that bridge nor the root port above
+# it has one
 ioreg_for() {
-    local i ind="  " acpi=""
+    local i ind="  " acpi="" root="" loc=0 port=$3
     le() { printf '<%s%s0000>' "${1:2:2}" "${1:0:2}"; }   # e20b -> <0be20000>, as ioreg shows an id
-    [ "$3" = none ] || acpi=IOACPIPlane:/$(printf '%s' "${3#\\}" | awk -F. '{ for (i = 1; i <= NF; i++) printf "%s%s%s", (i > 1 ? "/" : ""), $i, (i > 1 ? "@0" : "") }')
+    ap() { printf 'IOACPIPlane:/%s' "$(printf '%s' "${1#\\}" | awk -F. '{ for (i = 1; i <= NF; i++) printf "%s%s%s", (i > 1 ? "/" : ""), $i, (i > 1 ? "@0" : "") }')"; }
+    if [[ "$port" =~ ^(.*)#PCI\(([0-9A-F]{2})([0-9A-F]{2})\)$ ]]; then
+        root=$(ap "${BASH_REMATCH[1]}"); loc=$((16#${BASH_REMATCH[2]})); [ $((16#${BASH_REMATCH[3]})) = 0 ] || loc=$(printf '%x,%x' $loc $((16#${BASH_REMATCH[3]})))
+        port=none
+    elif [ "$port" = none ]; then root=none
+    fi
+    [ "$port" = none ] || acpi=$(ap "$port")
     echo "+-o Root  <class IORegistryEntry, id 0x100000100, retain 30>"
-    echo "$ind+-o PORT@0  <class IOPCIDevice, id 0x100000200, registered, matched, active, busy 0 (1 ms), retain 12>"
+    if [ -n "$root" ]; then
+        echo "$ind+-o RP@1  <class IOPCIDevice, id 0x100000180, registered, matched, active, busy 0 (1 ms), retain 12>"
+        echo "$ind  {"; [ "$root" = none ] || echo "$ind    \"acpi-path\" = \"$root\""; echo "$ind    \"vendor-id\" = <22100000>"; echo "$ind  }"
+        ind="$ind  "
+    fi
+    echo "$ind+-o PORT@$loc  <class IOPCIDevice, id 0x100000200, registered, matched, active, busy 0 (1 ms), retain 12>"
     echo "$ind  {"; [ -z "$acpi" ] || echo "$ind    \"acpi-path\" = \"$acpi\""; echo "$ind    \"vendor-id\" = <86800000>"; echo "$ind    \"device-id\" = <e2e20000>"; echo "$ind  }"
     for ((i = 1; i < LEVELS; i++)); do
         ind="$ind  "; echo "$ind+-o bridge@0  <class IOPCIDevice, id 0x10000030$i, registered, matched, active, busy 0 (1 ms), retain 12>"
@@ -216,8 +229,9 @@ export INTELXE_STATE_DIR=$ROOT/state INTELXE_BOOT_PATH="" INTELXE_IOREG_FILE=$RO
 good=0 m=$(n_of cpus)
 for ((j = 0; j < m; j++)); do
     want=no; [ "$(v cpus.$j.hybridpm)" = true ] && want=yes
-    got=$(INTELXE_CPU_BRAND="$(v cpus.$j.cpu)" "$S" --package "$P" --efi "$F" --status | sed -n 's/^hybridpm_needed=//p')
-    if [ "$got" = "$want" ]; then good=$((good + 1)); else bad "CPU '$(v cpus.$j.cpu)': hybridpm_needed=$got, the vectors say $want"; fi
+    model=$(v cpus.$j.model || true)   # the CPU's model where the vectors give one; none (the name decides) otherwise
+    got=$(INTELXE_CPU_BRAND="$(v cpus.$j.cpu)" INTELXE_CPU_MODEL="$model" "$S" --package "$P" --efi "$F" --status | sed -n 's/^hybridpm_needed=//p')
+    if [ "$got" = "$want" ]; then good=$((good + 1)); else bad "CPU '$(v cpus.$j.cpu)'${model:+ (model $model)}: hybridpm_needed=$got, the vectors say $want"; fi
 done
 [ $good = "$m" ] && ok "the $m CPU names: efi.sh adds HybridPM.kext for the ones the vectors say"
 good=0 m=$(n_of cards)

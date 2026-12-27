@@ -7,6 +7,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOInterruptEventSource.h>
+#include <IOKit/IOFilterInterruptEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <kern/thread_call.h>
 #include <IOKit/pci/IOPCIDevice.h>
@@ -102,6 +103,7 @@ private:
 	uint32_t ggttWrites {0};
 	uint32_t h2gTail {0}, g2hHead {0}, fence {0};
 	uint32_t fwCount[2] {}, mediaEngCount {0};   // forcewake references (gFwLock): primary/media GT, media engines
+	uint32_t fwGtOnly {0};        // presentcost: GT-domain-only references from the v0.1.8 L2 flush path
 	uint32_t ringTail {0};        // bytes; nonzero once step 6 has registered and enabled context 0
 	// The standalone media GT (gt1, steps 14/15): its own GuC with its own ADS, CT, HWSPs and test LRC in the shared GGTT.
 	IOBufferMemoryDescriptor *mAdsMem {nullptr}, *mCtMem {nullptr}, *mMiscMem {nullptr}, *mLrcMem {nullptr};
@@ -146,6 +148,7 @@ private:
 	void publishVram();
 	// gt: register base of the GT (0 primary, MEDIA_GT_GSI_OFFSET media); applies to registers below 0x40000 only.
 	bool forcewake(bool on, uint32_t gt = 0);
+	bool forcewakeGt(bool on);   // presentcost: the primary GT's GT domain alone (xe_device_l2_flush's XE_FW_GT), counted
 	void forcewakeRestore();   // resume: request again the forcewake domains still referenced
 	void ggttInvalidate(uint32_t gt);   // GGTT TLB over MMIO, forcewake held (rb8d: xeGgttInvalidate's fallback)
 	int readGt();
@@ -327,6 +330,9 @@ extern int gVideoWanted;
 // GPU page fault as G2H REPORT_PAGE_FAULT_REQ_DESC (address, ASID, access) instead of a bare MEMORY_CAT_ERROR.
 // gUsm: boot-arg -intelxe_nousm = 0 (no UM queues; a fault is then a CAT error as before rb7j); read-only after boot.
 extern int gUsm;
+extern int gL2FlushFw;   // presentcost: debug.intelxe.l2flush_fw (IntelXe.cpp)
+struct XeL2Stat;
+extern XeL2Stat gL2Stat;   // debug.intelxe.l2flush_us (xe_l2flush.h)
 extern uint64_t gUmDpa;
 static constexpr uint32_t umG = 0xa800000, kUmQueueBytes = 0x10000, kUmBytes = 3 * kUmQueueBytes;
 // The UM queues' DPA for a usable VRAM end: its last 192 KB, 64 KB aligned (0: VRAM too small, no UM queues).
@@ -367,9 +373,16 @@ extern XeSleepDiag gSleepDiag;
 // rb7o: debug.intelxe.vcs_single (boot-arg -intelxe_vcssingle): 1 = new video queues on their first placement only (before rb7o)
 extern int gVcsSingle;
 extern int gTlbEveryBatch;   // rb7k
+extern int gTlbOp;           // tlblite: debug.intelxe.tlb_op (A/B test of the PPGTT TLB invalidation mode)
+extern int gWaSkip;          // waaudit: debug.intelxe.wa_skip (xe_waaudit.h kXeWaSkip*), IntelXe.cpp
+extern int gDefaultLrc;      // waaudit: debug.intelxe.default_lrc, IntelXe.cpp
+extern uint32_t gFuse4;      // waaudit: XEHP_FUSE4 (0x9114) as the last engine bring-up read it
 extern int gBindAsync;       // rb8f: debug.intelxe.bind_async (xe_core.cpp)
 extern int gBindTlbFence, gExecTlbDep, gDeferJobs, gGgttInvalWait;   // rb8cost: DESIGN-rb8-cost.md (xe_core.cpp)
 extern int gTlbInring;        // tlbinring: debug.intelxe.tlb_inring (xe_core.cpp, xe_tlbinring.h)
+extern int gGpgpuPreempt;     // catpatch: debug.intelxe.gpgpu_preempt (xe_core.cpp, xe_preempt.h)
+int xeGpgpuPreemptSet(int v);   // catpatch: EINVAL for a value the knob refuses
+int xeCtxPreemptString(char *b, size_t len);   // catpatch: debug.intelxe.ctxpreempt
 extern int gJobTime;         // debug.intelxe.jobtime (xe_core.cpp)
 int xeJobTimeSet(int on);
 int xeJobTimeString(char *b, size_t len, int fwHold);
@@ -415,11 +428,13 @@ struct IntelXeStats {
 	// rb8c: deferred frees whose TLB invalidation had completed while a job of their VM (sealed with them) still ran
 	uint32_t deferJobHeld;
 	uint32_t userptrRo;   // rb8c: MAP_USERPTR ranges the task could not write, bound read-only (a GPU write there faults)
+	uint32_t lrcFromDefault;   // waaudit: render contexts made from the golden image (debug.intelxe.default_lrc)
 };
 extern IntelXeStats gStats;
 // The last 64 H2G actions per GuC by CT fence (ctSend), to name the request a G2H failure reply refers to.
 struct H2gHistory { uint16_t fence[64]; uint16_t action[64]; uint32_t next; };
 extern H2gHistory gH2gHist[2];
+void xeDiagH2g(uint32_t gt, const uint32_t *action, uint32_t len);   // catdiag (xe_core.cpp): ctSend's scheduling H2Gs
 bool xeCoreInit();
 void xeCoreFini();
 int xeStatsString(char *out, size_t len);
@@ -432,6 +447,11 @@ int xeSlpcKnobWrite(bool isMax, int mhz);
 // dispboost (xe_core.cpp, xe_slpcboost.h, docs/design/DESIGN-display-boost.md): a short floor lease while frames miss their
 // vblank on the GPU. NMXAccel reports each miss ("intelxeDispBoost" -> xeDispBoostMiss, never blocks).
 extern int gDispBoost, gDispBoostMs, gDispBoostMisses, gDispBoostMhz, gDispBoostIdleMs;
+// dispadapt: the miss trigger's adaptive rules (xe_slpcboost.h XeDispAdapt; docs/design/DESIGN-display-boost.md).
+extern int gDispBoostAdapt, gDispBoostEffPct, gDispBoostEvalMs, gDispBoostSustainMs, gDispBoostDownMs, gDispBoostHoldMs,
+	gDispBoostHoldMaxMs, gDispBoostStep0Mhz, gDispBoostStep1Mhz;
+// disp_boost_misses / disp_boost_adapt written: ends the adaptive lease when switched off.
+void xeDispBoostKnob();
 extern int gFreqKeepManual;   // debug.intelxe.freq_manual (IntelXe.cpp): no display boost while it is set
 void xeDispBoostMiss();
 // NMXAccel: the first frame after a quiet display ("intelxeDispBoostIdle"): a lease of disp_boost_idle_ms at once.
@@ -450,6 +470,13 @@ extern int gBarRevoke, gBarRevokeMaxMb, gBarRevokeHotMs;
 int xePurgeStats(char *out, size_t len);      // rb7r debug.intelxe.purge_stats
 int xeFdStats(char *out, size_t len);         // rb7t debug.intelxe.fd_stats (object fds, xe_fd.cpp)
 void xeIrqEvent(bool gtEvent);
+void xeIrqFilter();                            // dispatchlat: the MSI filter routine (primary interrupt context)
+int xeWaitLatString(char *b, size_t len);     // dispatchlat: debug.intelxe.waitlat_stats
+extern int gIrqWake, gSyncSpinUs;             // dispatchlat: debug.intelxe.irq_wake, sync_spin_us (xe_waitlat.h)
+extern bool gIrqFilterOn;                     // dispatchlat: the filter interrupt source is installed (opt-in, irqInit)
+int xeGgttWaString(char *out, size_t len);    // ggttwa: the Wa_22019338487 line of debug.intelxe.stats (IntelXe.cpp)
+void xeGgttPteWriteFb(volatile uint8_t *regs, uint32_t ggtt, uint64_t pte);   // ggttwa: "intelxeGgttPteWriter"
+extern int gGgttWa;                           // ggttwa: debug.intelxe.ggtt_wa (1 default, -intelxe_noggttwa: 0)
 void xeShutdown();
 void intelxeCrumb(const char *stage);   // NVRAM "intelxe-shutdown" = stage, synced at once (IntelXe.cpp)
 void xeRequestGtReset();

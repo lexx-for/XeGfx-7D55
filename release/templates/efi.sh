@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # efi.sh: the OpenCore part of intel-gpu-macos-driver, done on macOS: puts this package's IntelXe.kext and SSDT-ARCOFF.aml
 # (adapted to the card's ACPI path) into the EFI OpenCore booted from, with their config.plist entries, and undoes it.
-# On a 12th-14th gen Intel CPU with efficiency cores it adds HybridPM.kext too, below Lilu.kext.
+# On a 12th-14th gen Intel CPU with efficiency cores or a Core Ultra 200S/200V it adds HybridPM.kext too, below Lilu.kext.
 #
 #   ./efi.sh --status               the EFI compared with this package, one "key=value" per line. Changes nothing.
 #   ./efi.sh --plan                 what --apply would change (stage 4 of README-INSTALL.md). Changes nothing.
@@ -124,7 +124,7 @@ need_list OLDKEXTS kext.earlier_bundles
 need SSDT ssdt.file; need SSDTDIR ssdt.folder; need PKGPATH ssdt.shipped_port; need PORTRE ssdt.port_pattern
 need HPM hybridpm.bundle; need HPMDIR hybridpm.folder; need HEXE hybridpm.executable; need HINFO hybridpm.info_plist
 need LILU hybridpm.after; need_list HPMOLD hybridpm.earlier_builds
-need_list CPUNO hybridpm.cpu_exclude; need_list CPUYES hybridpm.cpu_include
+need_list CPUNO hybridpm.cpu_exclude; need_list CPUYES hybridpm.cpu_include; need_list CPUMODELS hybridpm.cpu_models
 need_list CARD_IDS cards.device_ids; need LEVELS cards.port_levels_above_gpu
 need BPPATH boot_path.path; need BPBITS boot_path.bits
 need_list UNDOPATHS undo_paths
@@ -192,15 +192,26 @@ ssdt_state() { # against the table this card needs: the package's, or the packag
 }
 kext_version() { pget "$1/Contents/Info.plist" CFBundleVersion; }
 
-# ---- HybridPM.kext (kernel/HybridPM): only for Alder Lake / Raptor Lake CPUs with efficiency cores ------------------
-# By the CPU's name: machdep.cpu.model is what OpenCore's Cpuid1Data makes it (Comet Lake on the test machine). The
-# rules list the names (regular expressions) that have efficiency cores and, of those, the ones that have not: Core
-# Ultra (HybridPM leaves it alone) and the desktop models with P-cores only. INTELXE_CPU_BRAND: tests.
+# ---- HybridPM.kext (kernel/HybridPM): for hybrid CPUs whose clocks it corrects ---------------------------------------
+# Alder Lake / Raptor Lake with efficiency cores, Arrow Lake desktop (Core Ultra 200S) and Lunar Lake (Core Ultra 200V).
+# By the CPU's model where macOS reports the real one: family 6 models of hybridpm.cpu_models (Lunar Lake, Arrow Lake)
+# need no name. Under OpenCore's Cpuid1Data machdep.cpu.model is the model it makes up (Comet Lake on the test machine),
+# never one of those, and then the name decides: the rules list the names (regular expressions) that have efficiency
+# cores and, of those, the desktop models with P-cores only; other Core Ultra models match none (HybridPM leaves them
+# alone). INTELXE_CPU_BRAND and INTELXE_CPU_MODEL (the model in decimal or 0x hex; "" for none): tests. With
+# INTELXE_CPU_BRAND set and INTELXE_CPU_MODEL not, no model is read.
 HPK=$PKG/EFI/OC/$HPMDIR/$HPM
 BRAND=${INTELXE_CPU_BRAND-$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)}
+if [ -n "${INTELXE_CPU_MODEL+x}" ]; then CPUMODEL=$INTELXE_CPU_MODEL
+elif [ -n "${INTELXE_CPU_BRAND+x}" ]; then CPUMODEL=
+elif [ "$(sysctl -n machdep.cpu.vendor 2>/dev/null)" = GenuineIntel ] && [ "$(sysctl -n machdep.cpu.family 2>/dev/null)" = 6 ]; then
+    CPUMODEL=$(sysctl -n machdep.cpu.model 2>/dev/null || true)
+else CPUMODEL=; fi
+[[ "$CPUMODEL" =~ ^(0x[0-9A-Fa-f]+|[0-9]+)$ ]] && CPUMODEL=$((CPUMODEL)) || CPUMODEL=
 HPMNEED=no
 for re in ${CPUYES[@]+"${CPUYES[@]}"}; do if [[ "$BRAND" =~ $re ]]; then HPMNEED=yes; fi; done
 for re in ${CPUNO[@]+"${CPUNO[@]}"}; do if [[ "$BRAND" =~ $re ]]; then HPMNEED=no; fi; done
+for m in ${CPUMODELS[@]+"${CPUMODELS[@]}"}; do if [ "$CPUMODEL" = "$m" ]; then HPMNEED=yes; fi; done
 HPMPKG=no; [ -f "$HPK/$HEXE" ] && [ -f "$HPK/$HINFO" ] && HPMPKG=yes
 hpm_state() { # same|different|absent|unknown, as kext_state; "different" also for an earlier build (org.hackintosh.HybridPM)
     [ "$READABLE" = yes ] || { echo unknown; return; }
@@ -212,8 +223,22 @@ hpm_state() { # same|different|absent|unknown, as kext_state; "different" also f
 
 # the cards efi.sh looks for: PCI device ids (vendor 8086), cards.device_ids of the rules, the same list as
 # data/platforms.json "supported" (tools/parity/devices.py checks it). The ACPI path of the B580's upstream port (the
-# bridge cards.port_levels_above_gpu PCI levels above the GPU, two), e.g. \_SB.PC00.PEG1.PEGP; "none" when that port
-# has no ACPI name, nothing when there is no B580
+# bridge cards.port_levels_above_gpu PCI levels above the GPU, two), e.g. \_SB.PC00.PEG1.PEGP; when that port has no
+# ACPI name but the PCI bridge above it (the root port) has one, that bridge's path and the port's PCI address as
+# Windows writes it in a Location path, e.g. \_SB.PCI0.GPP8#PCI(0000) (device 0, function 0: the table then declares
+# the port too, three levels); "none" when neither has one, nothing when there is no B580. For a named port whose
+# parent has a name too, a tab and that second form follow, then one "table HEX" line for each SSDT macOS loaded that
+# looks like ours (AppleACPIPlatformExpert's "ACPI Tables": OEM table ID ARCOFF, or the "#display" name in it); card_port
+# below picks one of the two forms.
+# A virtual machine with the card passed through (issue #15: Proxmox/QEMU, VFIO) shows the GPU alone, without the card's
+# own switch: fewer than cards.port_levels_above_gpu PCI bridges above it, the VM's root port the only one. Then the
+# GPU's own ACPI path and "#GPU" when the VM's ACPI names the GPU (QEMU 8.0 and later name every cold-plugged device
+# below a root port S<devfn>: \_SB.PCI0.SE0.S00; the table adds its _DSM there, no level of its own), or the root
+# port's path and "#GPU(DDFF)" with the GPU's PCI address when only the root port has a name (the table declares the
+# GPU, one level); "none" when neither has one. For a named GPU whose root port has a name too, a tab and the second
+# form follow (as above: a table of ours may have named it), then the "table" lines, and a "qemu_pcihp" line when the
+# DSDT holds QEMU's ACPI PCI hotplug method PDSM: QEMU then gives each device below a hot-pluggable root port a _DSM
+# of its own (hw/acpi/pcihp.c build_append_pcihp_slots), which a table cannot define a second time.
 card_acpi_path() {
     if [ -n "${INTELXE_CARD_ACPI_PATH+x}" ]; then printf '%s\n' "$INTELXE_CARD_ACPI_PATH"; return 0; fi
     { if [ -n "${INTELXE_IOREG_FILE:-}" ]; then cat "$INTELXE_IOREG_FILE"; else ioreg -p IOService -w0 -l 2>/dev/null || true; fi; } | awk -v ids="${CARD_IDS[*]}" -v levels="$LEVELS" '
@@ -222,36 +247,142 @@ card_acpi_path() {
             for (i = 1; i <= k; i++) re = re (i > 1 ? "|" : "") substr(a[i], 3, 2) substr(a[i], 1, 2) "0000"
             re = "\"device-id\" = <(" re ")>"
         }
+        function path(s,   m, i, p, out) {   # IOACPIPlane:/_SB/PC00@0/PEG1@10000/PEGP@0 -> \_SB.PC00.PEG1.PEGP
+            sub(/^IOACPIPlane:\//, "", s); m = split(s, parts, "/"); out = ""
+            for (i = 1; i <= m; i++) { p = parts[i]; sub(/@.*/, "", p); out = out (i > 1 ? "." : "") p }
+            return "\\" out
+        }
+        function pcipart(l,   d, f) {    # the PCI address ioreg shows after "@" (device[,function], hex) as PCI(DDFF)
+            if (l !~ /^[0-9a-fA-F]+(,[0-9a-fA-F]+)?$/) return ""
+            d = l; f = "0"; if (index(l, ",")) { d = substr(l, 1, index(l, ",") - 1); f = substr(l, index(l, ",") + 1) }
+            if (length(d) > 2 || length(f) > 2) return ""
+            return "#PCI(" toupper(substr("0" d, length(d), 2) substr("0" f, length(f), 2)) ")"
+        }
+        function vmcard(   p, alt) {   # the GPU in a VM (see above): print its form, then the table lines
+            vm = 0   # once: exit runs END
+            for (p = gpu - 1; p > 0; p--) if (pci[p]) break   # the bridge above it: the root port of the VM
+            alt = (p > 0 && acpi[p] != "" && pcipart(loc[gpu]) != "") ? path(acpi[p]) "#GPU" substr(pcipart(loc[gpu]), 5) : ""
+            if (acpi[gpu] != "") print path(acpi[gpu]) "#GPU" (alt != "" ? "\t" alt : "")
+            else if (alt != "") print alt
+            else { print "none"; exit }
+            for (i = 1; i <= nt; i++) print "table " tabs[i]
+            if (pcihp) print "qemu_pcihp"
+            exit
+        }
         /\+-o / {
+            if (vm) vmcard()
             c = index($0, "+-o")
             while (n > 0 && col[n] >= c) n--
             n++; col[n] = c; pci[n] = ($0 ~ /<class IOPCIDevice[,>]/); acpi[n] = ""; did[n] = 0; vid[n] = 0
+            l = substr($0, c + 4); sub(/ .*/, "", l); loc[n] = index(l, "@") ? substr(l, index(l, "@") + 1) : ""
             next
         }
-        n == 0 || done { next }
+        !done && /"ACPI Tables" = \{/ {   # the tables macOS loaded, as hex (readable without root)
+            s = $0
+            while (match(s, /"SSDT[^"]*"=<[0-9a-f]+>/)) {
+                t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); sub(/^[^<]*</, "", t); sub(/>$/, "", t)
+                if (substr(t, 33, 16) == "4152434f46460000" || index(t, "23646973706c6179")) tabs[++nt] = t
+            }
+            if (match($0, /"DSDT"=<[0-9a-f]+>/)) {   # QEMU ACPI PCI hotplug: its method PDSM (50 44 53 4d) at a byte
+                t = substr($0, RSTART + 8, RLENGTH - 9)
+                for (i = index(t, "5044534d"); i > 0; ) {
+                    if (i % 2 == 1) { pcihp = 1; break }
+                    k = index(substr(t, i + 1), "5044534d"); i = k ? i + k : 0
+                }
+            }
+            next
+        }
+        n == 0 || (done && !vm) { next }
         /"acpi-path" = "/ { s = $0; sub(/.*"acpi-path" = "/, "", s); sub(/".*/, "", s); acpi[n] = s }
+        vm { next }
         $0 ~ re { did[n] = 1 }   # one of CARD_IDS
         /"vendor-id" = <86800000>/ { vid[n] = 1 }
         pci[n] && did[n] && vid[n] {
             done = 1; up = 0
             for (k = n - 1; k > 0; k--) if (pci[k] && ++up == levels) break
-            s = k > 0 ? acpi[k] : ""
-            if (s == "") { print "none"; exit }
-            sub(/^IOACPIPlane:\//, "", s); m = split(s, parts, "/"); out = ""
-            for (i = 1; i <= m; i++) { p = parts[i]; sub(/@.*/, "", p); out = out (i > 1 ? "." : "") p }
-            print "\\" out; exit
-        }'
+            if (k == 0) { vm = 1; gpu = n; next }   # no card switch above: a VM; decided once the node is read (vmcard)
+            for (p = k - 1; p > 0; p--) if (pci[p]) break   # the PCI bridge above the port: the root port
+            alt = (p > 0 && acpi[p] != "" && pcipart(loc[k]) != "") ? path(acpi[p]) pcipart(loc[k]) : ""
+            if (acpi[k] != "") {
+                print path(acpi[k]) (alt != "" ? "\t" alt : "")
+                if (alt != "") for (i = 1; i <= nt; i++) print "table " tabs[i]
+                exit
+            }
+            print (alt != "" ? alt : "none"); exit
+        }
+        END { if (vm) vmcard() }'
 }
-CARD=$(card_acpi_path)
+# CARD as its parts: CPORT, the ACPI path the table's Scope names; CADR, the PCI address (_ADR) of the port the table
+# declares under it (three levels), empty for a named port (two levels); CGPU, for a GPU in a VM: "self" when CPORT is
+# the GPU itself (#GPU: the table adds its _DSM, no level), "adr" when CPORT is the root port above it (#GPU(DDFF): the
+# table declares the GPU, one level, _ADR GADR); LEVELS_DECL, the levels the table declares below its Scope
+CPORT="" CADR="" CGPU="" GADR="" LEVELS_DECL=""
+card_split() {
+    CPORT=$CARD CADR="" CGPU="" GADR="" LEVELS_DECL=""
+    if [[ "$CARD" =~ ^(.*)#[Pp][Cc][Ii]\(([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})\)$ ]]; then
+        CPORT=${BASH_REMATCH[1]} CADR=$((16#${BASH_REMATCH[2]} << 16 | 16#${BASH_REMATCH[3]})) LEVELS_DECL=3
+    elif [[ "$CARD" =~ ^(.*)#GPU$ ]]; then
+        CPORT=${BASH_REMATCH[1]} CGPU=self LEVELS_DECL=0
+    elif [[ "$CARD" =~ ^(.*)#GPU\(([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})\)$ ]]; then
+        CPORT=${BASH_REMATCH[1]} CGPU=adr GADR=$((16#${BASH_REMATCH[2]} << 16 | 16#${BASH_REMATCH[3]})) LEVELS_DECL=1
+    elif [ -n "$CARD" ] && [ "$CARD" != none ]; then LEVELS_DECL=2; fi
+}
+adr_hex() { # the AML integer iasl writes for N: Zero (00), One (01), a byte (0a), word (0b) or dword (0c), " hh" bytes
+    local n=$1 k=0 b=0a
+    if [ "$n" = 0 ]; then printf ' 00'; return 0; elif [ "$n" = 1 ]; then printf ' 01'; return 0; fi
+    if [ "$n" -le 255 ]; then k=1; elif [ "$n" -le 65535 ]; then k=2 b=0b; else k=4 b=0c; fi
+    printf ' %s' $b; for ((; k > 0; k--)); do printf ' %02x' $((n & 255)); n=$((n >> 8)); done
+}
+BRGNAME=BRG0   # the name the three-level table gives the card's upstream port
 # an AML table names \_SB.PC00.PEG1.PEGP as the bytes 2f 04 "_SB_PC00PEG1PEGP" (after "\" or not; namepath_hex below):
-# do the table's bytes name the card's port? The count keeps a shorter path inside a longer one from matching.
-aml_names_card() {
-    local np
-    np=$(namepath_hex "$CARD") || return 1
-    case $np in " 5c 2e"*|" 5c 2f"*) np=${np# 5c};; esac
-    [[ "$(hexof "$1")" == *"$np"* ]]
+# do the table's bytes name the card's port? The count keeps a shorter path inside a longer one from matching. For a
+# port without a name (CADR), the table must declare it right inside its Scope: the root port's NamePath, then a
+# Device (any name, or SEG when given) whose first term is Name (_ADR, CADR). For a GPU in a VM: the Scope that names
+# the GPU itself starts with Method (14) PkgLength "_DSM" (#GPU); or the root port's Scope declares a Device (any name,
+# or SEG) whose terms are Name (_ADR, GADR), then Method _DSM (#GPU(DDFF)).
+aml_names_card() { # aml_names_card FILE [SEG]
+    aml_hex_names_card "$(hexof "$1")" "${2:-}"
 }
-
+aml_hex_names_card() { # aml_hex_names_card " hh" BYTES [SEG]: the same for a table's bytes
+    local np re
+    card_split
+    np=$(namepath_hex "$CPORT") || return 1
+    case $np in " 5c 2e"*|" 5c 2f"*) np=${np# 5c};; esac
+    if [ -n "${2:-}" ]; then re=$(printf '%-4s' "$2" | tr ' ' _ | hexof); else re="( [0-9a-f]{2}){4}"; fi
+    case $CGPU in
+        self) re="$np 14( [0-9a-f]{2}){1,4} 5f 44 53 4d"; [[ "$1" =~ $re ]]; return;;
+        adr) re="$np 5b 82( [0-9a-f]{2}){1,4}$re 08 5f 41 44 52$(adr_hex "$GADR") 14( [0-9a-f]{2}){1,4} 5f 44 53 4d"; [[ "$1" =~ $re ]]; return;;
+    esac
+    if [ -z "$CADR" ]; then [[ "$1" == *"$np"* ]]; return; fi
+    re="$np 5b 82( [0-9a-f]{2}){1,4}$re 08 5f 41 44 52$(adr_hex "$CADR")"
+    [[ "$1" =~ $re ]]
+}
+# A named port whose root port has a name too: the three-level form when a table of ours declares that very port under
+# the root port, as this script's three-level table does (BRG0). Once that table is loaded, macOS names the port
+# (\_SB.PCI0.GPP8.BRG0), and the table for it is still the three-level one, not one that scopes into its own device.
+# The evidence: the EFI's own SSDT-ARCOFF.aml, or a loaded SSDT that looks like ours (card_acpi_path's "table" lines;
+# a board's own tables are left out, so a port the firmware names stays two levels). CARD_FROM: efi, loaded or empty.
+# The same for a GPU in a VM named by a table of ours (#GPU(DDFF), which names it GFX0): it stays one level. VMHP: yes
+# when the VM's DSDT has QEMU's ACPI PCI hotplug (card_acpi_path's "qemu_pcihp"), which gives a named GPU a _DSM.
+CARD_FROM="" VMHP=no
+card_port() {
+    local out first named alt line seg
+    out=$(card_acpi_path); first=${out%%$'\n'*}; CARD=${first%%$'\t'*}; alt="" CARD_FROM="" VMHP=no
+    [ "$first" = "$CARD" ] || alt=${first#*$'\t'}
+    [[ $'\n'"$out"$'\n' == *$'\nqemu_pcihp\n'* ]] && VMHP=yes
+    if [ -n "$alt" ]; then
+        named=$CARD CARD=$alt seg=${named%#GPU}; seg=${seg##*.}
+        if [ "$READABLE" = yes ] && [ -f "$E/$SSDTDIR/$SSDT" ] && aml_names_card "$E/$SSDTDIR/$SSDT" "$seg"; then CARD_FROM=efi
+        else
+            while IFS= read -r line; do
+                case $line in "table "*) ;; *) continue;; esac
+                aml_hex_names_card "$(printf '%s' "${line#table }" | sed 's/../ &/g')" "$seg" && { CARD_FROM=loaded; break; }
+            done <<< "$out"
+        fi
+        [ -n "$CARD_FROM" ] || CARD=$named
+    fi
+    card_split
+}
 # ---- SSDT-ARCOFF adapted to the card's port -------------------------------------------------------------------------
 # The package's table (efi/SSDT-ARCOFF.dsl) names the port twice, both times as an absolute NamePath: "\" (5c), then for
 # one NameSeg nothing, for two DualNamePrefix (2e), for more MultiNamePrefix (2f) and the count, then the 4-byte NameSegs
@@ -264,6 +395,24 @@ aml_names_card() {
 # from them with the package's path and goes on only when that gives the package's table byte for byte; then it builds
 # the table with the card's path. With as many NameSegs that only swaps NameSegs and the checksum; a longer or shorter
 # path also changes the three PkgLengths (both Ifs, the Scope) and the header's length, which the build computes.
+# For a port without an ACPI name (CADR, three levels) the Scope names the root port above it and holds
+#   Device (5b 82) PkgLength "BRG0"  Name (08) "_ADR" CADR  Device (BRG1) { ... }
+# that is Device (BRG0) { Name (_ADR, CADR) ... } around the package's Scope body: the bytes iasl builds from
+# SSDT-ARCOFF.dsl with that Device added (README-INSTALL.md, stage 4, step 2), the integer as iasl writes it (adr_hex).
+# For a GPU in a VM the table keeps only GFX0's _DSM method (the last term of the package's Scope body, after
+# "GFX0" Name (_ADR, Zero)): in the GPU's own Scope (#GPU, no level), or in Device (GFX0) { Name (_ADR, GADR) _DSM } in
+# the root port's (#GPU(DDFF), one level): SSDT-ARCOFF.dsl with BRG1 and GFX0 taken out, or with BRG1 taken out and
+# GFX0's _ADR set (README-INSTALL.md, "Virtual machines").
+dsm_of() { # dsm_of BODY: the Method _DSM at the end of the package's Scope body (" hh" bytes); fails when it is not there
+    local m=" 47 46 58 30 08 5f 41 44 52 00" r b v k j
+    r=${1#*"$m"}; [ "$r" != "$1" ] || return 1
+    read -r -a b <<< "$r"
+    [ "${b[0]}" = 14 ] || return 1
+    k=$((16#${b[1]} >> 6))
+    if [ $k = 0 ]; then v=$((16#${b[1]} & 63)); else v=$((16#${b[1]} & 15)); for ((j = 1; j <= k; j++)); do v=$((v | 16#${b[1 + j]} << (4 + 8 * (j - 1)))); done; fi
+    [ $((1 + v)) = ${#b[@]} ] && [ "${b[2 + k]}${b[3 + k]}${b[4 + k]}${b[5 + k]}" = 5f44534d ] || return 1
+    printf '%s' "$r"
+}
 hexof() { od -An -v -tx1 "$@" | tr -s ' \n' '  ' | sed 's/ $//'; }   # a file (or stdin) as " hh" bytes
 namepath_hex() { # the NamePath of an absolute ACPI path, " hh" bytes; fails for anything that is not one
     local re=$PORTRE s n=0 out=""   # ssdt.port_pattern: \NAME(.NAME)*, each 1-4 of A-Z 0-9 _
@@ -292,10 +441,10 @@ pkglen_at() { # pkglen_at I: "VALUE SIZE" of the PkgLength at byte I of AB
     echo "$v $((k + 1))"
 }
 hex_sum() { local b s=0; for b in $1; do s=$((s + 16#$b)); done; echo $((s & 255)); }
-build_ssdt() { # build_ssdt NAMEPATH: the table from the parts adapt_ssdt found, naming NAMEPATH; " hh" bytes
+build_ssdt() { # build_ssdt NAMEPATH [BODY]: the table from the parts adapt_ssdt found, naming NAMEPATH; " hh" bytes
     local ext scope ifb body len hd="" i
     ext=" 00 15$1$AXT"; ext=" a0$(pkglen_hex $((${#ext} / 3)))$ext"
-    scope="$1$ABODY"; scope=" 10$(pkglen_hex $((${#scope} / 3)))$scope"
+    scope="$1${2-$ABODY}"; scope=" 10$(pkglen_hex $((${#scope} / 3)))$scope"
     ifb="$APRED$scope"; ifb=" a0$(pkglen_hex $((${#ifb} / 3)))$ifb"
     body=$ext$ifb; len=$((36 + ${#body} / 3))
     for ((i = 0; i < 36; i++)); do
@@ -305,8 +454,8 @@ build_ssdt() { # build_ssdt NAMEPATH: the table from the parts adapt_ssdt found,
 }
 ADAPTWHY=""
 adapt_ssdt() { # adapt_ssdt OUT: the package's SSDT-ARCOFF naming the card's port, written to OUT and read back; ADAPTWHY when not
-    local ep ec h n i q k v s rest p1 sc=0 got
-    ec=$(namepath_hex "$CARD") || { ADAPTWHY="$CARD is not an ACPI path this script can write into the table"; return 1; }
+    local ep ec h n i q k v s rest p1 sc=0 got dev dsm
+    ec=$(namepath_hex "$CPORT") || { ADAPTWHY="$CARD is not an ACPI path this script can write into the table"; return 1; }
     ep=$(namepath_hex "$PKGPATH")
     ADAPTWHY="the package's $SSDT is not laid out as SSDT-ARCOFF.dsl builds it"
     h=$(hexof "$PS"); read -r -a AB <<< "$h"; n=${#AB[@]}
@@ -334,7 +483,19 @@ adapt_ssdt() { # adapt_ssdt OUT: the package's SSDT-ARCOFF naming the card's por
     ABODY=${s}
     [ "$(build_ssdt "$ep")" = "$h" ] || return 1             # the parts make the package's table again
     ADAPTWHY="the table built for $CARD did not read back as built"
-    s=$(build_ssdt "$ec")
+    if [ -n "$CGPU" ]; then   # a GPU in a VM: GFX0's _DSM alone, in the GPU's Scope or in Device (GFX0) in the root port's
+        ADAPTWHY="the package's $SSDT has no GFX0 _DSM where SSDT-ARCOFF.dsl puts it"
+        dsm=$(dsm_of "$ABODY") || return 1
+        ADAPTWHY="the table built for $CARD did not read back as built"
+        if [ $CGPU = self ]; then s=$(build_ssdt "$ec" "$dsm")
+        else
+            dev=" 47 46 58 30 08 5f 41 44 52$(adr_hex "$GADR")$dsm"
+            s=$(build_ssdt "$ec" " 5b 82$(pkglen_hex $((${#dev} / 3)))$dev")
+        fi
+    elif [ -n "$CADR" ]; then   # three levels: Device (BRG0) { Name (_ADR, CADR) <the Scope's body> } in the root port
+        dev=$(printf '%-4s' "$BRGNAME" | tr ' ' _ | hexof)" 08 5f 41 44 52$(adr_hex "$CADR")$ABODY"
+        s=$(build_ssdt "$ec" " 5b 82$(pkglen_hex $((${#dev} / 3)))$dev")
+    else s=$(build_ssdt "$ec"); fi
     printf "$(printf '%s' "$s" | sed 's/ /\\x/g')" > "$1"
     got=$(hexof "$1")
     [ "$got" = "$s" ] && [ "$(hex_sum "$got")" = 0 ] && aml_names_card "$1" || return 1
@@ -342,8 +503,10 @@ adapt_ssdt() { # adapt_ssdt OUT: the package's SSDT-ARCOFF naming the card's por
 }
 # SSDTSRC: the table this card needs, the package's or one adapted from it. ADAPT: yes (the package's names the card's
 # port), adapted, or no
+card_port
 SSDTSRC=$PS ADAPT=no
-if aml_names_card "$PS"; then ADAPT=yes
+if [ "$CGPU" = self ] && [ $VMHP = yes ]; then ADAPT=no   # QEMU's own _DSM in the GPU: see plan_files
+elif aml_names_card "$PS"; then ADAPT=yes
 elif [ -n "$CARD" ] && [ "$CARD" != none ] && adapt_ssdt "$T/$SSDT"; then ADAPT=adapted SSDTSRC=$T/$SSDT; fi
 
 # ---- config.plist ---------------------------------------------------------------------------------------------------
@@ -423,7 +586,9 @@ plan_files() {
     if [ -z "$CARD" ]; then
         NOTES+=("not added: $SSDT. No Arc B580 found on this machine, so its ACPI path cannot be checked (stage 4, step 2 of README-INSTALL.md)")
     elif [ "$CARD" = none ]; then
-        NOTES+=("not added: $SSDT. The B580's upstream port has no ACPI name on this board; the table needs one more bridge level (stage 4, step 2 of README-INSTALL.md; please open an issue)")
+        NOTES+=("not added: $SSDT. The B580's upstream port has no ACPI name on this board, and neither has the PCI bridge above it; the table would need more than one more bridge level (stage 4, step 2 of README-INSTALL.md; please open an issue)")
+    elif [ "$CGPU" = self ] && [ $VMHP = yes ] && [ $efiok = no ]; then
+        NOTES+=("not added: $SSDT. The GPU is in a virtual machine whose ACPI PCI hotplug is on: QEMU's DSDT gives the GPU ($CPORT) a _DSM of its own, and a table cannot add a second one. Turn ACPI PCI hotplug off for this VM (QEMU: -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off; on Proxmox VE as an args: line of the VM's config), restart it and run this again (README-INSTALL.md, Virtual machines)")
     elif [ $efiok = no ] && [ $ADAPT = no ]; then
         NOTES+=("not added: $SSDT. The package's table is for $PKGPATH; the card's port here is $CARD, and $ADAPTWHY. Put that path into SSDT-ARCOFF.dsl, compile it with iasl and copy it to EFI/OC/$SSDTDIR (stage 4, step 2 of README-INSTALL.md); then this adds its entry")
     else
@@ -432,7 +597,13 @@ plan_files() {
             NOTES+=("kept: EFI/OC/$SSDTDIR/$SSDT differs from $cur but names this card's port ($CARD): yours stays")
         elif [ "$ss" != same ]; then
             if [ "$ss" = absent ]; then cur=copy; else cur=replace; fi
-            if [ $ADAPT = adapted ]; then
+            if [ $ADAPT = adapted ] && [ "$CGPU" = self ]; then
+                PLAN+=("$(printf '%-8s' $cur) EFI/OC/$SSDTDIR/$SSDT (the package's table adapted (0 levels) to a GPU in a virtual machine, without the card's switch: adds GFX0's _DSM to $CPORT, which the VM's ACPI names, instead of naming $PKGPATH)")
+            elif [ $ADAPT = adapted ] && [ "$CGPU" = adr ]; then
+                PLAN+=("$(printf '%-8s' $cur) EFI/OC/$SSDTDIR/$SSDT (the package's table adapted (1 level) to a GPU in a virtual machine, without the card's switch and without an ACPI name: declares it as GFX0, _ADR $(printf '0x%08X' "$GADR"), in $CPORT instead of naming $PKGPATH)")
+            elif [ $ADAPT = adapted ] && [ -n "$CADR" ]; then
+                PLAN+=("$(printf '%-8s' $cur) EFI/OC/$SSDTDIR/$SSDT (the package's table adapted (3 levels) to this card's port, which has no ACPI name: declares it as $BRGNAME, _ADR $(printf '0x%08X' "$CADR"), in $CPORT instead of naming $PKGPATH)")
+            elif [ $ADAPT = adapted ]; then
                 PLAN+=("$(printf '%-8s' $cur) EFI/OC/$SSDTDIR/$SSDT (the package's table adapted to this card's port: names $CARD instead of $PKGPATH)")
             else
                 PLAN+=("$(printf '%-8s' $cur) EFI/OC/$SSDTDIR/$SSDT (names $CARD, this card's port)")
@@ -745,6 +916,7 @@ status() {
     echo "ssdt_file=$(ssdt_state)"
     echo "ssdt_entry=$(entry_state ACPI.Add Path "$SSDT")"
     echo "card_acpi_path=$CARD"
+    echo "card_port_declared_by=$CARD_FROM"   # three levels for a port macOS names: our table in the EFI (efi) or loaded (loaded)
     echo "hybridpm_needed=$HPMNEED"
     echo "hybridpm_cpu=$BRAND"
     echo "hybridpm_package=$HPMPKG"
@@ -754,6 +926,11 @@ status() {
     [ "$READABLE" = yes ] && [ -e "$E/$HPMDIR/$HPM" ] && echo "hybridpm_version_efi=$(kext_version "$E/$HPMDIR/$HPM")" || echo "hybridpm_version_efi="
     echo "lilu_entry=$(entry_state Kernel.Add BundlePath "$LILU")"
     case $ADAPT in yes) echo "ssdt_package_names_card=yes";; adapted) echo "ssdt_package_names_card=adaptable";; *) echo "ssdt_package_names_card=no";; esac
+    # the levels the table declares below the Scope it names: 2 (the downstream port, the GPU), 3 (the card's upstream
+    # port too, which has no ACPI name: card_acpi_path is then ROOTPORT#PCI(DDFF)); for a GPU in a virtual machine 0
+    # (the Scope is the GPU: GPU#GPU) or 1 (the GPU, in its root port's Scope: ROOTPORT#GPU(DDFF)); empty without a card
+    echo "ssdt_levels=$LEVELS_DECL"
+    echo "vm_acpi_pcihp=$VMHP"   # QEMU's ACPI PCI hotplug in the DSDT: a GPU it names has a _DSM of its own
     if [ "$READABLE" = yes ]; then
         PLAN=() OPS=() NOTES=(); plan_files; echo "plan_changes=${#PLAN[@]}"
         PLAN=() OPS=() NOTES=(); plan_settings; echo "settings_changes=${#PLAN[@]}"
