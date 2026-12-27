@@ -38,10 +38,9 @@ HUC_SHA='747452aa8c4ed7760c68a80f3d913eafde9304d6f4db481e3f2aebb0a818bf15'  # Hu
 G31_TESTER_MATCH='0xe2208086 0xe2218086 0xe2228086 0xe2238086'
 # Lunar Lake (Core Ultra 200V, Arc 130V/140V; xe_platform.cpp kIdsLNL): tester personality behind -intelxe_allow_lnl.
 LNL_TESTER_MATCH='0x64208086 0x64a08086 0x64b08086'
-# Meteor Lake-H 7D55 (Precision 5690): opt-in bring-up personality behind -intelxe_allow_mtl. The platform descriptor
-# in xe_platform.cpp already lists this id in kIdsMTL, but keeps supported=false until the Xe_LPG integrated paths are
-# validated. Only 7D55 is matched here; ARL and the other MTL ids stay refused without a matching personality.
-MTL_7D55_TESTER_MATCH='0x7d558086'
+# Meteor Lake-H 7D55 only (Precision 5690 bring-up): keep the HP family-wide tester expansion from silently
+# claiming other Meteor Lake / Arrow Lake ids that have not been checked with this branch.
+MTL_TESTER_MATCH='0x7d558086'
 def run(cmd): subprocess.run([str(x) for x in cmd],check=True,cwd=HERE)
 def main():
  p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -110,9 +109,8 @@ def main():
    else:
     lnl_inc+=f'static const uint8_t *const {sym} = nullptr;\nstatic const uint32_t {sym}Size = 0;\nstatic const char {sym}Name[] = "";\n'
   (objdir/'lnl_media_fw.inc').write_text(lnl_inc)
-  # Optional Meteor Lake media firmware (mtl_huc_gsc.bin, mtl_gsc_1.bin), from linux-firmware
-  # i915/mtl_huc_gsc.bin and i915/mtl_gsc_1.bin. Optional like LNL so a source checkout without blobs can still
-  # compile; a release for 7D55 must contain both and the start path logs whether it picked them up.
+  # Optional Meteor Lake media firmware (mtl_huc_gsc.bin, mtl_gsc_1.bin). Keep the 7D55 tree's HuC/GSC
+  # embedding while using HP's display-DMC build extension.
   mtl_inc=''
   for fname,sym in (('mtl_huc_gsc.bin','kMtlHucFw'),('mtl_gsc_1.bin','kMtlGscFw')):
    f=a.firmware.resolve()/fname
@@ -146,7 +144,7 @@ def main():
    IOKitPersonalities={name:dict(CFBundleIdentifier=ident,IOClass=ioclass or name,IOProviderClass='IOPCIDevice',IOPCIMatch='0xe20b8086 0xe20c8086 0xe2118086 0xe2128086',**personality),
     f'{name}-G31':dict(CFBundleIdentifier=ident,IOClass=ioclass or name,IOProviderClass='IOPCIDevice',IOPCIMatch=G31_TESTER_MATCH,**personality),
     f'{name}-LNL':dict(CFBundleIdentifier=ident,IOClass=ioclass or name,IOProviderClass='IOPCIDevice',IOPCIMatch=LNL_TESTER_MATCH,**personality),
-    f'{name}-MTL7D55':dict(CFBundleIdentifier=ident,IOClass=ioclass or name,IOProviderClass='IOPCIDevice',IOPCIMatch=MTL_7D55_TESTER_MATCH,**personality),
+    f'{name}-MTL7D55':dict(CFBundleIdentifier=ident,IOClass=ioclass or name,IOProviderClass='IOPCIDevice',IOPCIMatch=MTL_TESTER_MATCH,**personality),
     **{k:dict(CFBundleIdentifier=ident,**v) for k,v in more.items()}},**extra)
   (bundle/'Info.plist').write_bytes(plistlib.dumps(info))
   syms=subprocess.check_output(['xcrun','nm','-u',str(exe)],text=True)
@@ -172,18 +170,19 @@ def main():
  fblibs={x:'10.0.0' for x in ['com.apple.kpi.bsd','com.apple.kpi.iokit','com.apple.kpi.libkern','com.apple.kpi.mach']}
  fblibs.update({'com.apple.iokit.IOPCIFamily':'1.1','com.apple.iokit.IOGraphicsFamily':'1.0.0'})
  if a.only in (None,'IntelXeFB'):
-  # Optional Lunar Lake Display 20.00 DMC firmware (xe2lpd_dmc.bin): built in when present in --firmware.
-  dmc_src=a.firmware.resolve()/'xe2lpd_dmc.bin'
-  if dmc_src.is_file():
-   fw=dmc_src.read_bytes();h=hashlib.sha256(fw).hexdigest()
-   print(f'LNL display firmware xe2lpd_dmc.bin: {len(fw)} bytes, sha256 {h[:16]}...')
-   (objdir/'lnl_dmc_fw.inc').write_text(
-    'static const uint8_t kXe2LpdDmcFw[] __attribute__((aligned(16))) = {\n'+
-    '\n'.join(','.join(str(b) for b in fw[i:i+64])+',' for i in range(0,len(fw),64))+
-    f'\n}};\nstatic const uint32_t kXe2LpdDmcFwSize = {len(fw)};\nstatic const char kXe2LpdDmcFwName[] = "xe2lpd_dmc.bin";\n')
-  else:
-   (objdir/'lnl_dmc_fw.inc').write_text(
-    'static const uint8_t *const kXe2LpdDmcFw = nullptr;\nstatic const uint32_t kXe2LpdDmcFwSize = 0;\nstatic const char kXe2LpdDmcFwName[] = "";\n')
+  # Optional Display DMC firmware (xe2lpd_dmc.bin for LNL 20.00, mtl_dmc.bin for MTL 14.00): built in when present in --firmware.
+  dmc_inc=''
+  for fname,sym,label in (('xe2lpd_dmc.bin','kXe2LpdDmcFw','LNL display'),('mtl_dmc.bin','kMtlDmcFw','MTL display')):
+   dmc_src=a.firmware.resolve()/fname
+   if dmc_src.is_file():
+    fw=dmc_src.read_bytes();h=hashlib.sha256(fw).hexdigest()
+    print(f'{label} firmware {fname}: {len(fw)} bytes, sha256 {h[:16]}...')
+    dmc_inc+=(f'static const uint8_t {sym}[] __attribute__((aligned(16))) = {{\n'+
+     '\n'.join(','.join(str(b) for b in fw[i:i+64])+',' for i in range(0,len(fw),64))+
+     f'\n}};\nstatic const uint32_t {sym}Size = {len(fw)};\nstatic const char {sym}Name[] = "{fname}";\n')
+   else:
+    dmc_inc+=f'static const uint8_t *const {sym} = nullptr;\nstatic const uint32_t {sym}Size = 0;\nstatic const char {sym}Name[] = "";\n'
+  (objdir/'lnl_dmc_fw.inc').write_text(dmc_inc)
   # IOPropertyMatch IntelXeReady: on macOS 26 the card can drop off the bus in the first seconds of boot; IntelXe.kext sets
   # IntelXeReady on the PCI device and re-registers it once bring-up succeeded, so the framebuffer matches only then.
   kext('IntelXeFB','io.github.yusufklncc.IntelXeFB',[FBDIR/'IntelXeFB.cpp',FBDIR/'IntelXeLink.cpp',FBDIR/'IntelXeEdid.cpp'],fblibs,

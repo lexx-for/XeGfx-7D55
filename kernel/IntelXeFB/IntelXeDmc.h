@@ -25,7 +25,6 @@ static constexpr uint32_t kDcStateEn           = 0x45504u;
 static constexpr uint32_t kDcStateDebug        = 0x45520u;
 static constexpr uint32_t kGen9ClkgateDis0     = 0x46530u; // Wa_16015201720
 static constexpr uint32_t kMtlPipedmcControl   = 0x45250u;
-static constexpr uint32_t kSouthDspclkGateD    = 0xC2020u; // Wa_15013987218
 static constexpr uint32_t kDmcSspBase          = 0x8F074u;
 static constexpr uint32_t kDmcHtpSkl           = 0x8F004u;
 static constexpr uint32_t kDg1DmcDebugDc5Count = 0x134154u; // Display >= 14 DC5 counter
@@ -34,15 +33,12 @@ static constexpr uint32_t kDg1DmcDebug3        = 0x13415Cu; // Display >= 14 DC3
 // GEN9_CLKGATE_DIS_0 bits (Wa_16015201720: Display >= 14)
 static constexpr uint32_t kMtlPipedmcGatingDisA = 1u << 15;
 static constexpr uint32_t kMtlPipedmcGatingDisB = 1u << 14;
-// SOUTH_DSPCLK_GATE_D bits (Wa_15013987218: Display 20.00)
-static constexpr uint32_t kPchGmbusUnitClkgateDis = 1u << 31;
 
 // DC_STATE_EN (0x45504) values
 static constexpr uint32_t kDcStateDisable      = 0u;
 static constexpr uint32_t kDcStateEnUptoDc5    = 1u << 0;
 static constexpr uint32_t kDcStateEnUptoDc6    = 2u << 0;
 static constexpr uint32_t kDcStateEnDc5Dc6Mask = 0x3u;
-static constexpr uint32_t kDcStateEnDc9        = 1u << 3;
 static constexpr uint32_t kDcStateEnDc3co      = 1u << 30;
 static constexpr uint32_t kDcStateDc3coStatus  = 1u << 29;
 
@@ -278,61 +274,6 @@ static inline uint32_t emitLoadWrites(const Firmware &fw, WriteFn &&wr) {
 	return count;
 }
 
-// Disable all 8 event handlers on all 5 DMCs (Main + Pipe A..D), matching Linux
-// `intel_dmc_disable_program()` -> `disable_all_event_handlers()` before DC9.
-template <typename WriteFn>
-static inline uint32_t emitDisableEvents(WriteFn &&wr) {
-	uint32_t count = 0;
-	for (uint32_t id = 0; id < kMaxDmcIds; id++) {
-		const uint32_t base = dmcRegBase(id);
-		for (uint32_t h = 0; h < kDmcEvtCount; h++) {
-			wr(base + kDmcEvtCtlOff + 4u * h, kDmcEvtDisabled);
-			wr(base + kDmcEvtHtpOff + 4u * h, 0u);
-			count += 2u;
-		}
-	}
-	return count;
-}
-
-// ---- Xe2_LPD (Display 20.00) PICA port remap, DSC, eDP rate & CDCLK helpers -------
-
-// __xe2lpd_port_idx(port) from Linux intel_cx0_phy_regs.h:
-// PORT_A (0) -> 7 (0x16FA00), PORT_B (1) -> 8 (0x16FC00), PORT_TC1..4 (3..6) -> 3..6.
-static inline constexpr int xe2lpdPortIdx(int port) {
-	return port >= 3 ? port : (7 + port);
-}
-
-static inline constexpr uint32_t xe2lpdPortBufCtl1(int port) {
-	return 0x16F200u + (uint32_t)(xe2lpdPortIdx(port) - 3) * 0x200u;
-}
-
-static inline constexpr uint32_t xe2lpdPortClockCtl(int port) {
-	return xe2lpdPortBufCtl1(port) + 0x60u;
-}
-
-static inline constexpr uint32_t xe2lpdAuxCtl(int port) {
-	return xe2lpdPortBufCtl1(port) + 0x10u;
-}
-
-// Pipe A..D DSC register block base (Linux intel_vdsc_regs.h: Pipe A = 0x78000, step 0x200).
-// Within a pipe block: DSS_CTL1=+0x00, DSS_CTL2=+0x04, DSC0 RC_RANGE=+0x08..+0x24,
-// DSC0 RC_BUF_THRESH=+0x54..+0x60, DSC0 PPS0..18=+0x70..+0xB8; DSC1 is +0x100.
-static inline constexpr uint32_t dscPipeBase(int pipe) {
-	return 0x78000u + (uint32_t)pipe * 0x200u;
-}
-
-// Decode VESA eDP 1.4+ DPCD 0x0010..0x001F link rate entry (little-endian 16-bit value
-// in units of 200 kHz bit rate -> 10b symbol clock in kHz = raw * 20).
-static inline constexpr uint32_t edpRateKhzFromDpcd(uint8_t lo, uint8_t hi) {
-	return ((uint32_t)lo | ((uint32_t)hi << 8)) * 20u;
-}
-
-// Compute CDCLK_CTL bypass value on Xe2_LPD (clear MDCLK_SOURCE_SEL_CDCLK_PLL bit 25,
-// keep CD2X_PIPE_NONE bits 21:19 = 7, matching Linux bxt_cdclk_uninit_hw).
-static inline constexpr uint32_t cdclkBypassCtl(uint32_t savedCdclkCtl) {
-	return (savedCdclkCtl & ~(1u << 25)) | (7u << 19);
-}
-
 // ---- eDP PSR1 registers & configuration calculator (Xe2_LPD / Display 20.00) ------
 
 // Pipe A / Transcoder A PSR1 MMIO offsets
@@ -347,7 +288,8 @@ static constexpr uint32_t kEdpPsrDebugA   = 0x60860u;
 static constexpr uint32_t kPsrEnable           = 1u << 31;
 static constexpr uint32_t kPsrRestoreCtxMask   = 1u << 29; // SW must preserve
 static constexpr uint32_t kPsrLinkStandby      = 1u << 27;
-static constexpr uint32_t kPsrEntrySetupShift  = 16u;      // bits 17:16 on Display >= 20
+static constexpr uint32_t kPsrMaxSleepTimeMax  = 0x1Fu << 20; // Display < 20: EDP_PSR_MAX_SLEEP_TIME(0x1f)
+static constexpr uint32_t kPsrEntrySetupShift  = 16u;         // bits 17:16 on Display >= 20
 static constexpr uint32_t kPsrTp1Tp3           = 1u << 11;
 static constexpr uint32_t kPsrCrcEnable        = 1u << 10;
 static constexpr uint32_t kPsrTp2Tp3Time500us  = 0u << 8;
@@ -357,11 +299,13 @@ static constexpr uint32_t kPsrTp1Time500us     = 0u << 4;
 static constexpr uint32_t kPsrTp1Time2500us    = 2u << 4;
 static constexpr uint32_t kPsrIdleFramesMask   = 0xFu;
 
-// EDP_PSR_DEBUG bits (Display 20.00 eDP: mask HPD, MEMUP, LPSP; leave DISP_REG_WRITE unmasked!)
-static constexpr uint32_t kPsrDebugMaskLpsp    = 1u << 27;
-static constexpr uint32_t kPsrDebugMaskMemup   = 1u << 26;
-static constexpr uint32_t kPsrDebugMaskHpd     = 1u << 25;
-static constexpr uint32_t kPsrDebugEdpLnl      = kPsrDebugMaskLpsp | kPsrDebugMaskMemup | kPsrDebugMaskHpd;
+// EDP_PSR_DEBUG bits (eDP: mask HPD, MEMUP, LPSP; Display < 20 also masks MAX_SLEEP; leave DISP_REG_WRITE unmasked!)
+static constexpr uint32_t kPsrDebugMaskMaxSleep = 1u << 28;
+static constexpr uint32_t kPsrDebugMaskLpsp     = 1u << 27;
+static constexpr uint32_t kPsrDebugMaskMemup    = 1u << 26;
+static constexpr uint32_t kPsrDebugMaskHpd      = 1u << 25;
+static constexpr uint32_t kPsrDebugEdpLnl       = kPsrDebugMaskLpsp | kPsrDebugMaskMemup | kPsrDebugMaskHpd;
+static constexpr uint32_t kPsrDebugEdpMtl       = kPsrDebugEdpLnl | kPsrDebugMaskMaxSleep;
 
 // EDP_PSR_STATUS (0x60840) state field (bits 31:29)
 static constexpr uint32_t kPsrStatusStateMask  = 0x7u << 29;
@@ -414,11 +358,13 @@ static inline int psrSetupTimeUs(uint8_t dpcdPsrCaps) {
 	return (int)(330u - 55u * code);
 }
 
-// Compute Xe2_LPD (Display 20.00) eDP PSR1 register & DPCD values.
+// Compute Display 14.00 (MTL) / Display 20.00 (LNL) eDP PSR1 register & DPCD values.
 // mode: 1 = PSR1 link-standby, 2 = PSR1 link-off (deepest, allows DC5/DC6 with screen on).
+// allowEntrySetupFrames: true on Display >= 20 (LNL), false on Display 14 (MTL, bits 17:16 absent).
 static inline Psr1Config computePsr1Config(uint8_t dpcd0002, uint8_t dpcd0070, uint8_t dpcd0071,
                                            uint32_t vdisplay, uint32_t vtotal, uint32_t htotal,
-                                           uint32_t pclkKhz, int mode, bool safestTp = false) {
+                                           uint32_t pclkKhz, int mode, bool safestTp = false,
+                                           bool allowEntrySetupFrames = true) {
 	Psr1Config c{};
 	if ((mode != 1 && mode != 2) || (dpcd0070 & 0x07u) < 1u) return c;
 	if (!vdisplay || vtotal <= vdisplay + 1u || !htotal || !pclkKhz) return c;
@@ -433,7 +379,12 @@ static inline Psr1Config computePsr1Config(uint8_t dpcd0002, uint8_t dpcd0070, u
 
 	c.setupTimeUs = (uint32_t)setupUs;
 	c.setupLines  = (uint32_t)lines;
-	c.entrySetupFrames = (lines > vblankLines) ? 1u : 0u; // Display >= 20 supports 1..3 setup frames
+	if (lines > vblankLines) {
+		if (!allowEntrySetupFrames) return c; // Display 14.00 (MTL) cannot use ENTRY_SETUP_FRAMES
+		c.entrySetupFrames = 1u;              // Display >= 20 supports 1..3 setup frames
+	} else {
+		c.entrySetupFrames = 0u;
+	}
 	c.linkStandby = (mode == 1);
 	c.idleFrames  = 6u; // Linux minimum: covers HW off-by-one
 
@@ -443,11 +394,12 @@ static inline Psr1Config computePsr1Config(uint8_t dpcd0002, uint8_t dpcd0070, u
 	c.dpcdEnPre = dp;
 	c.dpcdEnCfg = (uint8_t)(dp | kDpPsrEnable);
 
-	c.psrDebug = kPsrDebugEdpLnl;
+	c.psrDebug = allowEntrySetupFrames ? kPsrDebugEdpLnl : kPsrDebugEdpMtl;
 
 	uint32_t ctl = kPsrEnable | kPsrCrcEnable | kPsrTp4Time0us | (c.idleFrames & kPsrIdleFramesMask);
 	if (c.linkStandby) ctl |= kPsrLinkStandby;
-	ctl |= ((uint32_t)(c.entrySetupFrames & 0x3u) << kPsrEntrySetupShift);
+	if (allowEntrySetupFrames) ctl |= ((uint32_t)(c.entrySetupFrames & 0x3u) << kPsrEntrySetupShift);
+	else                       ctl |= kPsrMaxSleepTimeMax; // Linux hsw_activate_psr1: DISPLAY_VER < 20
 	if (dpcd0002 & (1u << 6)) ctl |= kPsrTp1Tp3; // DP_TPS3_SUPPORTED
 	if (safestTp) ctl |= kPsrTp1Time2500us | kPsrTp2Tp3Time2500us;
 	else          ctl |= kPsrTp1Time500us  | kPsrTp2Tp3Time500us;

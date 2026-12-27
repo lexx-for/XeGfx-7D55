@@ -83,6 +83,27 @@ guest had 8 vCPUs and 12 GiB RAM; the host-side build artifact archive is kept
 outside git. **Compilation is verified; installation, device attach, GPU
 firmware load and actual 7D55 rendering are not yet tested.**
 
+### HP MTL display integration
+
+The second build integrated the HP ProBook repository's published
+`SourcePatches/IntelXeFB` display source (`IntelXeFB.cpp`,
+`IntelXeBacklight.h`, `IntelXeDmc.h`) and the MTL build extension that embeds
+`mtl_dmc.bin` for display 14.00. The MTL DMC image was fetched from
+linux-firmware (52,712 bytes, SHA256
+`1b3b826195d50fae6611d29e0eb348e641a3ada3e0436ee0b987124f47a0e0db`); its
+content is not committed. The tree keeps our MTL HuC/GSC embedding and restricts
+the tester personality to `0x7d558086` instead of HP's family-wide matcher.
+
+The resulting `IntelXeFB.kext` binary grew from 452,800 to **502,608 bytes** and
+contains the MTL display code markers `mtl_dmc.bin`, `kMtlDmcFw`, and
+`mtl-pwm`. The rebuilt `IntelXe.kext` binary is 3,343,480 bytes and contains
+the MTL media image names `mtl_huc_gsc.bin` / `mtl_gsc_1.bin`. Both final
+Info.plist files again expose only the `MTL7D55` personality with `IOPCIMatch
+= 7d558086`. Build warnings were unchanged non-fatal EDID signedness warnings
+from inherited source. These are build-only checks: HP's display tuning and the
+combined IntelXe + IntelXeFB pair have **not yet been booted on the physical
+7D55**.
+
 ## Attribution and licences
 
 Upstream source: `yusufklncc/intel-gpu-macos-driver`; Lunar Lake work:
