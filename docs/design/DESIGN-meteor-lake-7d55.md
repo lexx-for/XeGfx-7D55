@@ -1,4 +1,4 @@
-﻿# Meteor Lake-H 7D55 bring-up (Precision 5690)
+# Meteor Lake-H 7D55 bring-up (Precision 5690)
 
 Status: **work in progress, not a supported configuration**. Based on the public
 `yuanshuai2017/intel-gpu-macos-driver` `lnl-130v` source tree. Test target:
@@ -58,6 +58,30 @@ and HP's tested configuration disabled it. Keep the OpenCore fallback
   The first goal is to reach a diagnosable kernel log rather than a polished UI.
 - **NMXAccel/Metal plugin/Mesa**: compile and test against this kernel; HP's
   published `NMXAccel` uses a larger GPU-wait timeout and other local changes.
+
+## Build verification (2026-12-27)
+
+The branch compiled successfully inside the macOS 26 x86_64 VMware guest after
+installing **Command Line Tools for Xcode 26.6** (softwareupdate label
+`Command Line Tools for Xcode 26.6-26.6`) and placing the fetched MacKernelSDK
+at `external/MacKernelSDK`:
+
+```
+python3 kernel/IntelXe/build.py
+```
+
+Both bundles were produced: `build/IntelXe.kext` (binary 3,343,480 bytes) and
+`build/IntelXeFB.kext` (binary 452,800 bytes). IntelXeFB emitted signedness
+warnings from its inherited EDID code, but the build returned to the shell with
+no `error:`. Inspecting the built `Info.plist` confirms both have exactly one
+`IntelXe-MTL7D55` / `IntelXeFB-MTL7D55` personality with
+`IOPCIMatch = 0x7d558086`.
+
+The build used the pinned BMG base firmware (`de81c75f...` GuC, `747452aa...`
+HuC) from linux-firmware tag 20261019 plus the two MTL media images above. The
+guest had 8 vCPUs and 12 GiB RAM; the host-side build artifact archive is kept
+outside git. **Compilation is verified; installation, device attach, GPU
+firmware load and actual 7D55 rendering are not yet tested.**
 
 ## Attribution and licences
 
