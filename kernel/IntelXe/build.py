@@ -149,6 +149,17 @@ def main():
   (bundle/'Info.plist').write_bytes(plistlib.dumps(info))
   syms=subprocess.check_output(['xcrun','nm','-u',str(exe)],text=True)
   assert not any(x in syms for x in ['chkstk_darwin','___memcpy_chk']), 'userspace ABI imported'
+  if name=='IntelXe':
+   # OpenCore's prelinker cannot inject a kext that carries an unresolved internal symbol: the symbol value is 0 and
+   # its RIP-relative reference overflows (OCAK "Symbol ... has 0-value" / "RIP-relative overflow", Invalid Parameter).
+   # Gate the link on the 0.1.7 KPI set that actually injected on the 7D55, plus the two kernel exports first used by 0.1.8.
+   # Any new project-local symbol is a missing definition and must stop the build here, not at the OpenCore boot.
+   undef={line.split()[-1] for line in syms.splitlines() if line.strip()}
+   allowed=set((HERE/'kpi-allowlist-intelxe.txt').read_text().splitlines())|{
+    '__ZN28IOFilterInterruptEventSource26filterInterruptEventSourceEP8OSObjectPFvS1_P22IOInterruptEventSourceiEPFbS1_PS_EP9IOServicei',
+    '_ml_set_interrupts_enabled'}
+   bad=sorted(undef-allowed)
+   if bad: raise SystemExit(f'IntelXe.kext has {len(bad)} unresolved non-KPI symbol(s): '+', '.join(bad))
   print(out/f'{name}.kext')
  cflags=['xcrun','clang','-std=c11']+[x for x in base[2:] if x not in('-std=c++17','-fapple-kext','-fno-rtti','-fno-exceptions')]
  libs={x:'10.0.0' for x in ['com.apple.kpi.bsd','com.apple.kpi.iokit','com.apple.kpi.libkern','com.apple.kpi.mach','com.apple.kpi.unsupported']}

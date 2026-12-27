@@ -6029,9 +6029,29 @@ void xeShutdown() {
 // (rb8e) bind user fences wait for a clear.
 void xeIrqEvent(bool gtEvent) {
 	if (!gtEvent) return;
-	if (gJobTime && gJtEngBase) gJtIrqTs = jtNow(gJtEngBase);
+	if (gJobTime && gJtEngBase && !xeIrqWakeActive(gIrqWake, gIrqFilterOn)) gJtIrqTs = jtNow(gJtEngBase);
 	wakeAll();
 	if (gSchedHead || gNDef || gUfaN || gCcsActiveN) schedKick();
+}
+
+// dispatchlat: the MSI filter routine (opt-in, primary interrupt context). It must not take a lock or sleep.
+void xeIrqFilter() {
+	wlAdd(&gWl.filterIrqs, 1);
+	if (!gIrqWake || !gWaitLock) return;
+	if (gJobTime && gJtEngBase) gJtIrqTs = jtNow(gJtEngBase);
+	__atomic_fetch_add(&gWakeGen, 1, __ATOMIC_SEQ_CST);
+	IOLockWakeup(gWaitLock, const_cast<uint32_t *>(&gWakeGen), false);
+	wlAdd(&gWl.earlyWakes, 1);
+}
+
+int xeWaitLatString(char *b, size_t len) {
+	const uint64_t sp = __atomic_load_n(&gWl.spins, __ATOMIC_RELAXED), hit = __atomic_load_n(&gWl.spinHits, __ATOMIC_RELAXED),
+		ns = __atomic_load_n(&gWl.spinNs, __ATOMIC_RELAXED);
+	return snprintf(b, len, "irq source %s; irq_wake %d%s sync_spin_us %d; filter irqs %llu early wakes %llu; spins %llu hits %llu "
+		"(%llu.%llu us average) skipped %llu",
+		gIrqFilterOn ? "filter (-intelxe_irqfilter / intelxe-irqfilter=1)" : "plain (default)", gIrqWake,
+		gIrqWake && !gIrqFilterOn ? " (inactive: no filter source)" : "", gSyncSpinUs, __atomic_load_n(&gWl.filterIrqs, __ATOMIC_RELAXED), __atomic_load_n(&gWl.earlyWakes, __ATOMIC_RELAXED),
+		sp, hit, sp ? ns / sp / 1000 : 0, sp ? ns / sp % 1000 / 100 : 0, __atomic_load_n(&gWl.spinSkipped, __ATOMIC_RELAXED));
 }
 
 // ─── queue teardown (guc_exec_queue_fini / __guc_exec_queue_destroy): closed queues go to the reaper thread call,
